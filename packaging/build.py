@@ -102,13 +102,13 @@ def build() -> None:
         "docs/api.md",
         "docs/releases.md",
         "docs/images/workspace.png",
+        "docs/images/conversations.png",
         "packaging/THIRD_PARTY.md",
     ):
         destination = package / file
         destination.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(ROOT / file, destination)
-    launcher = package / (name + (".exe" if system == "Windows" else ""))
-    smoke(launcher)
+    launcher_name = name + (".exe" if system == "Windows" else "")
     archives = DIST / "archives"
     archives.mkdir(exist_ok=True)
     archive = shutil.make_archive(
@@ -117,6 +117,19 @@ def build() -> None:
         root_dir=DIST,
         base_dir=name,
     )
+    with tempfile.TemporaryDirectory(prefix="polymorph-archive-") as directory:
+        if system == "Windows":
+            shutil.unpack_archive(archive, directory, "zip")
+        else:
+            import tarfile
+
+            with tarfile.open(archive, "r:gz") as bundle:
+                bundle.extractall(directory, filter="data")
+        extracted = Path(directory) / name
+        translation = extracted / "_internal" / "polymorph" / "gui" / "es.qm"
+        if not translation.is_file():
+            raise RuntimeError("The archived Spanish translation is missing")
+        smoke(extracted / launcher_name)
     print(archive)
 
 

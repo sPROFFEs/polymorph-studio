@@ -4,15 +4,15 @@ Polymorph Studio is a Qt Widgets desktop workbench for inspecting packet capture
 
 ![Polymorph Studio inspecting an imported PCAPNG with the IPv4 source address selected in the packet tree and highlighted in the hexadecimal pane](docs/images/workspace.png)
 
-Screenshot from the running desktop application on Linux. It shows an imported PCAPNG built from the synthetic regression fixture. The app opens with an empty workspace.
+Screenshot from the running desktop application on Linux. It shows an imported PCAPNG built from the synthetic regression fixture. The app opens with an empty workspace. The same fixture also demonstrates the [conversation table](docs/images/conversations.png).
 
 ## What you can do
 
 - Open PCAP and PCAPNG without elevated privileges. Inspect an immutable frame and its byte ranges, including Ethernet, VLAN, ARP, Linux cooked, loopback and raw IP layouts plus common IPv4/IPv6 transport headers.
-- Search captured bytes by text, hex or field. With TShark, apply Wireshark display expressions, complete field names and request extended dissection of a selected frame. Configure BPF separately when capturing passively with dumpcap.
+- Search captured bytes by text, hex or field. With TShark, apply Wireshark display expressions, complete field names inside an expression and request either frame-level dissection or a two-pass dissection using the capture context. Configure and validate per-interface BPF separately when capturing passively with dumpcap.
 - Edit bytes or typed fields in a fixed-size working copy. Compare edits, undo or restore changes, and validate selected network and transport checksums. Export originals or a new capture containing working copies.
 - Generate protocol definitions from selected frames, import classic layout JSON, or define fields with offsets, lengths, byte order, masks and enumerations. Evaluate dynamic layouts against multiple samples.
-- Simulate grouped classification rules. Inspect payload encodings, statistics, conversations and a bounded preview of one TCP direction.
+- Simulate grouped classification rules. Inspect payload encodings and time/protocol statistics, group frames by protocol or conversation, jump to a flow's packets, and preview captured bytes in either TCP direction.
 - Store frames, annotations, edits, definitions and Python source in SQLite sessions. Run explicitly selected Python code on a sample in a separate process. The child uses your account permissions.
 - Use the offline help center, protocol encyclopedia, glossary and redacted diagnostics. The desktop controls support English and Spanish. The initial reference articles are in English.
 
@@ -41,7 +41,7 @@ See the [Wireshark downloads](https://www.wireshark.org/download.html), [Wiresha
 ## Quick start
 
 1. Use **File → Open Capture** and choose a PCAP or PCAPNG. Select a frame, then a field in **Packet Inspector**. The editor highlights the corresponding bytes.
-2. Use **Hex search** or **Field search** to narrow the list. For full Wireshark expressions select **TShark display filter**. **Capture → Interfaces** configures a BPF filter for future passive capture.
+2. Use **Hex search** or **Field search** to narrow the list. For full Wireshark expressions select **TShark display filter**. **Capture → Interfaces** configures a BPF filter for future passive capture. Use **Validate BPF** to check the expression against the link type of each selected interface.
 3. For an edit, select bytes and use **Replace…**, or open **Window → Packet Editor** and edit the selected field. Use **Analyze → Compare Original and Working Copy** and **Analyze → Validate Structure and Checksums** to review the result.
 4. Choose **Analyze → Generate Protocol Template** to begin a field definition. Use **Test samples** with one or more highlighted frames. For rule simulation open **Window → Rule Builder**.
 5. Save a project through **File → Save Session**. **Export Capture** writes original frames. **Export Working Copies** writes edited bytes for frames with changes. Press **F1** for offline help.
@@ -62,7 +62,7 @@ Published distributions will appear in [GitHub Releases](https://github.com/sPRO
 
 New workspaces default to 100,000 frames and 192 MiB of original and working-copy bytes. Preferences can lower the frame limit, raise the storage budget to 2 GiB and control the two memory budgets. Original bytes spill from the in-memory buffer to a private temporary file. Working copies stay in memory, and live capture stops at the configured storage or frame limit. Editing controls are available after capture stops. PCAPNG export preserves frame bytes, wire length, timestamps, link types and interface names when available. It normalizes capture blocks and omits source options such as original packet comments, FCS metadata and interface identifiers. Session annotations are stored separately.
 
-Extended TShark details use a selected frame without full capture history. TCP previews verify sequence gaps and conflicting overlaps within the observed direction. IP fragment reassembly, encrypted payload decoding and live packet replacement are unavailable. The legacy shell-driven interception and ARP redirection entry points have been retired. The **Intercept** menu reports the current availability.
+Frame-level TShark details use the selected frame alone and map fields when the physical bytes can be verified. **Analyze → Dissect Selected Frame in Capture Context** uses a two-pass capture snapshot and displays dissector-dependent reassembly details. Context fields are read-only and have no byte mapping. The independent TCP preview reports sequence gaps and conflicting overlaps in the observed direction. Encrypted payload decoding and live packet replacement are unavailable. The legacy shell-driven interception and ARP redirection entry points have been retired. The **Intercept** menu reports the current availability.
 
 See [the roadmap](ROADMAP.md) for verified features, platform checks and remaining work.
 

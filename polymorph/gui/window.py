@@ -4,6 +4,7 @@ import csv
 import json
 import logging
 import queue
+import subprocess
 from collections import Counter, OrderedDict
 from dataclasses import replace
 from itertools import groupby
@@ -11,7 +12,7 @@ from pathlib import Path
 from threading import Thread
 
 from PySide6.QtCore import QByteArray, QSettings, QSortFilterProxyModel, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtNetwork import QNetworkInterface
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -26,7 +27,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -46,9 +46,11 @@ from polymorph.backends.wireshark import (
     PassiveCapture,
     display_matches,
     dissect,
+    dissect_in_context,
     executable,
     field_catalog,
     interfaces,
+    validate_capture_filter,
 )
 from polymorph.core.analysis import conversations, inspect_payload, tcp_stream
 from polymorph.core.decode import decode
@@ -70,6 +72,8 @@ from polymorph.core.storage import (
 )
 from polymorph.core.templates import ProtocolTemplate, fields_in, from_fields
 from polymorph.core.validation import validate, with_data
+from polymorph.gui.conversations import ConversationPanel, endpoint_label
+from polymorph.gui.filter_editor import DisplayFilterCompleter
 from polymorph.gui.help import HelpCenter
 from polymorph.gui.icons import toolbar_icon
 from polymorph.gui.inspectors import BytesPanel, FieldEditor, PacketTree, compact_table
@@ -87,14 +91,32 @@ class PacketFilter(QSortFilterProxyModel):
     def __init__(self):
         super().__init__()
         self.matches = None
+        self.conversation = None
+        self.grouping = "none"
         self.hide_ignored = False
         self.setSortRole(SORT)
 
     def filterAcceptsRow(self, row, parent):
-        entry = self.sourceModel().rows[row].entry
-        return (not self.hide_ignored or not entry.flags & 4) and (
-            self.matches is None or entry.frame.number in self.matches
+        frame = self.sourceModel().rows[row]
+        entry = frame.entry
+        return (
+            (not self.hide_ignored or not entry.flags & 4)
+            and (self.matches is None or entry.frame.number in self.matches)
+            and (self.conversation is None or frame.flow == self.conversation)
         )
+
+    def lessThan(self, left, right):
+        if self.grouping != "none":
+            rows = self.sourceModel().rows
+            lhs, rhs = rows[left.row()], rows[right.row()]
+            if self.grouping == "protocol":
+                a, b = lhs.summary.protocol, rhs.summary.protocol
+            else:
+                a = lhs.flow or (lhs.summary.protocol, ("", 0), ("", 0))
+                b = rhs.flow or (rhs.summary.protocol, ("", 0), ("", 0))
+            if a != b:
+                return a < b
+        return super().lessThan(left, right)
 
 
 class Window(QMainWindow):
@@ -107,6 +129,7 @@ class Window(QMainWindow):
         self.setDockNestingEnabled(True)
         self.resize(1440, 900)
         self.project_path = None
+        self.workspace_revision = 0
         self.workspace_limits = self.preferences_limits()
         self.capture = None
         self.capture_setup = None
@@ -213,6 +236,11 @@ class Window(QMainWindow):
         bar.addWidget(self.filter_entry, 1)
         bar.addWidget(self.filter_apply)
         bar.addWidget(reset)
+        self.clear_conversation_button = QPushButton(self.tr("Clear conversation"))
+        self.clear_conversation_button.setToolTip(self.tr("Show packets from all conversations"))
+        self.clear_conversation_button.clicked.connect(lambda: self.filter_conversation(None))
+        self.clear_conversation_button.hide()
+        bar.addWidget(self.clear_conversation_button)
         layout.addLayout(bar)
         layout.addWidget(self.packets)
         self.setCentralWidget(central)
@@ -222,7 +250,12 @@ class Window(QMainWindow):
 
     def install_catalog(self, names):
         self.catalog = names
-        self.update_filter_context()
+        if self.filter_type.currentData() == "display":
+            expression = self.filter_entry.currentText()
+            position = self.filter_entry.lineEdit().cursorPosition()
+            self.update_filter_context()
+            self.filter_entry.setEditText(expression)
+            self.filter_entry.lineEdit().setCursorPosition(position)
 
     def update_filter_context(self):
         key = self.filter_type.currentData()
@@ -239,9 +272,11 @@ class Window(QMainWindow):
         self.filter_entry.addItems(existing)
         self.filter_entry.setEditText("")
         self.filter_entry.blockSignals(False)
-        choices = self.catalog if key == "display" else ()
-        completer = QCompleter(list(choices), self.filter_entry)
-        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        edit = self.filter_entry.lineEdit()
+        if key == "display":
+            completer = DisplayFilterCompleter(self.catalog, edit)
+        else:
+            completer = QCompleter([], edit)
         self.filter_entry.setCompleter(completer)
 
     def setup_dock(self, name, key, widget, area):
@@ -273,6 +308,9 @@ class Window(QMainWindow):
         self.field_editor.edited.connect(self.edited)
         self.payload = TextViews()
         self.analysis = TextViews()
+        self.conversation_panel = ConversationPanel()
+        self.conversation_panel.show_frames.connect(self.filter_conversation)
+        self.conversation_panel.follow_direction.connect(self.open_stream)
         self.protocol = DefinitionPanel("protocol")
         self.protocol.run_requested.connect(self.test_template)
         self.protocol.changed.connect(self.mark_dirty)
@@ -287,6 +325,7 @@ class Window(QMainWindow):
             (self.tr("Packet Editor"), "fields", self.field_editor),
             (self.tr("Payload Inspector"), "payload", self.payload),
             (self.tr("Analysis Results"), "analysis", self.analysis),
+            (self.tr("Conversations"), "conversations", self.conversation_panel),
             (self.tr("Protocol Builder"), "protocol", self.protocol),
             (self.tr("Rule Builder"), "rules", self.rules),
             (self.tr("Python Functions"), "python", self.python),
@@ -385,6 +424,20 @@ class Window(QMainWindow):
         action("view", self.tr("Clear Filter"), self.clear_filter, "Ctrl+Shift+F")
         self.ignored_action = action("view", self.tr("Hide Ignored Packets"), self.toggle_ignored)
         self.ignored_action.setCheckable(True)
+        grouping = menus["view"].addMenu(self.tr("Group packet table"))
+        self.group_actions = {}
+        choices = QActionGroup(grouping)
+        for key, label in (
+            ("none", self.tr("None")),
+            ("protocol", self.tr("By Protocol")),
+            ("conversation", self.tr("By Conversation")),
+        ):
+            choice = grouping.addAction(label)
+            choice.setCheckable(True)
+            choice.triggered.connect(lambda _checked=False, key=key: self.set_grouping(key))
+            choices.addAction(choice)
+            self.group_actions[key] = choice
+        self.group_actions["none"].setChecked(True)
         self.interface_action = action(
             "capture",
             self.tr("&Interfaces…"),
@@ -417,13 +470,18 @@ class Window(QMainWindow):
         self.full_action = action(
             "analyze", self.tr("Dissect Selected Frame with TShark"), self.full_details
         )
+        self.context_dissection_action = action(
+            "analyze", self.tr("Dissect Selected Frame in Capture Context"), self.context_dissection
+        )
         self.payload_action = action("analyze", self.tr("Inspect Payload"), self.show_payload)
         self.diff_action = action(
             "analyze", self.tr("Compare Original and Working Copy"), self.compare
         )
         self.stream_action = action("analyze", self.tr("Follow TCP Direction…"), self.follow_tcp)
         self.flow_action = action("analyze", self.tr("Endpoints and Conversations"), self.flows)
-        action("analyze", self.tr("Export Conversation Statistics…"), self.save_flows)
+        self.export_flow_action = action(
+            "analyze", self.tr("Export Conversation Statistics…"), self.save_flows
+        )
         self.validation_action = action(
             "analyze", self.tr("Validate Structure and Checksums"), lambda: self.checksums(False)
         )
@@ -533,8 +591,13 @@ class Window(QMainWindow):
         )
         self.recovery_action.setEnabled(self.recovery_path().is_file() and not busy and not active)
         self.full_action.setEnabled(selected and self.tshark and "tshark" not in self.pending_jobs)
+        self.context_dissection_action.setEnabled(
+            selected and self.tshark and not active and "context" not in self.pending_jobs
+        )
         if not self.tshark:
-            self.full_action.setToolTip(self.tr("Install TShark for extended protocol dissection"))
+            tip = self.tr("Install TShark for extended protocol dissection")
+            self.full_action.setToolTip(tip)
+            self.context_dissection_action.setToolTip(tip)
         self.filter_apply.setEnabled(count and "filter" not in self.pending_jobs)
         for action in (
             self.payload_action,
@@ -543,11 +606,15 @@ class Window(QMainWindow):
         ):
             action.setEnabled(selected)
         self.flow_action.setEnabled(count and "flows" not in self.pending_jobs)
+        self.export_flow_action.setEnabled(
+            bool(getattr(self, "last_flows", ())) and "csv" not in self.pending_jobs
+        )
         self.stream_action.setEnabled(
             count and bool(getattr(self, "last_flows", ())) and "stream" not in self.pending_jobs
         )
-        self.diff_action.setEnabled(selected)
-        self.repair_action.setEnabled(selected and can_edit)
+        self.diff_action.setEnabled(selected and "compare" not in self.pending_jobs)
+        self.repair_action.setEnabled(selected and can_edit and "checksum" not in self.pending_jobs)
+        self.validation_action.setEnabled(selected and "checksum" not in self.pending_jobs)
         self.undo_action.setEnabled(can_edit and bool(self.working.undo_stack))
         self.redo_action.setEnabled(can_edit and bool(self.working.redo_stack))
         self.restore_action.setEnabled(can_edit and self.working.original != self.working.data)
@@ -631,10 +698,12 @@ class Window(QMainWindow):
 
     def install_rows(self, workspace: Workspace):
         rows, metadata, path = workspace.rows, workspace.metadata, workspace.path
+        self.workspace_revision += 1
         self.workspace_limits = workspace.limits
         self.current = None
         self.copies.clear()
         self.last_flows = ()
+        self.conversation_panel.set_rows(())
         self.original_size = sum(row.entry.frame.captured_length for row in rows)
         self.working_size = sum(len(row.entry.working or b"") for row in rows)
         self.analysis.set_views({})
@@ -671,6 +740,11 @@ class Window(QMainWindow):
         ignored = view.get("hide_ignored") is True
         self.ignored_action.setChecked(ignored)
         self.toggle_ignored(ignored)
+        group = view.get("grouping")
+        if isinstance(group, str) and group in self.group_actions:
+            self.set_grouping(group)
+        elif path is not None:
+            self.set_grouping("none")
         results = metadata.get("analysis")
         if isinstance(results, dict):
             self.analysis.set_views(
@@ -756,10 +830,57 @@ class Window(QMainWindow):
             if self.capture_setup and device.name in self.capture_setup[0]:
                 item.setSelected(True)
         form.addRow(listing)
-        bpf = QLineEdit(self.capture_setup[1] if self.capture_setup else "")
-        bpf.setPlaceholderText("tcp port 443")
+        bpf = QComboBox()
+        bpf.setEditable(True)
+        bpf.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        bpf.addItems(self.settings.value("filters/bpf", [], list))
+        bpf.setEditText(self.capture_setup[1] if self.capture_setup else "")
+        bpf.lineEdit().setPlaceholderText("tcp port 443")
+        bpf.lineEdit().setAccessibleName(self.tr("Capture filter (BPF)"))
         bpf.setToolTip(self.tr("BPF is compiled by dumpcap when opening the selected interfaces"))
         form.addRow(self.tr("Capture filter (BPF)"), bpf)
+        feedback = QLabel()
+        feedback.setWordWrap(True)
+        feedback.setTextFormat(Qt.TextFormat.PlainText)
+        check = QPushButton(self.tr("Validate BPF…"))
+        form.addRow(check, feedback)
+
+        def selected_names():
+            return tuple(item.data(Qt.ItemDataRole.UserRole) for item in listing.selectedItems())
+
+        def validate_bpf():
+            names, expression = selected_names(), bpf.currentText().strip()
+            if not names:
+                feedback.setText(self.tr("Select at least one capture interface."))
+                return
+            check.setEnabled(False)
+            feedback.setText(self.tr("Validating capture filter…"))
+
+            def compile_filter():
+                try:
+                    validate_capture_filter(names, expression)
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                    return False, str(error)
+                return True, ""
+
+            def show(result):
+                if not dialog.isVisible():
+                    return
+                check.setEnabled(True)
+                if (names, expression) != (selected_names(), bpf.currentText().strip()):
+                    feedback.clear()
+                    return
+                ok, error = result
+                feedback.setText(
+                    self.tr("Dumpcap compiled the filter for the selected interfaces.")
+                    if ok
+                    else error
+                )
+
+            if not self.work("validate-bpf", compile_filter, show):
+                check.setEnabled(True)
+
+        check.clicked.connect(validate_bpf)
         help_button = QPushButton("?")
         help_button.setAccessibleName(self.tr("Help for capture filters"))
         help_button.clicked.connect(lambda: self.show_help("bpf"))
@@ -771,11 +892,18 @@ class Window(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            names = tuple(item.data(Qt.ItemDataRole.UserRole) for item in listing.selectedItems())
+            names = selected_names()
             if not names:
                 self.report_error(self.tr("Select at least one capture interface."))
                 return
-            self.capture_setup = names, bpf.text().strip()
+            expression = bpf.currentText().strip()
+            self.capture_setup = names, expression
+            if expression:
+                old = self.settings.value("filters/bpf", [], list)
+                self.settings.setValue(
+                    "filters/bpf",
+                    ([expression] + [item for item in old if item != expression])[:20],
+                )
             self.refresh_actions()
             if start:
                 self.start_capture()
@@ -871,6 +999,8 @@ class Window(QMainWindow):
         self.filter_revision += 1
         self.filter_entry.setEditText("")
         self.proxy.matches = None
+        self.proxy.conversation = None
+        self.clear_conversation_button.hide()
         self.proxy.invalidateFilter()
         if hasattr(self, "stats"):
             self.update_status()
@@ -886,20 +1016,20 @@ class Window(QMainWindow):
                 self.tr("Stop capture before filtering a complete workspace."), 5000
             )
             return
-        rows = tuple(self.model.rows)
+        rows = tuple((row.entry, row.summary) for row in self.model.rows)
         self.filter_revision += 1
         revision = self.filter_revision
 
         def matches():
             if key == "display":
-                return display_matches((row.entry.frame.load() for row in rows), expression)
+                return display_matches((entry.frame.load() for entry, _ in rows), expression)
             found = set()
             needle = (
                 bytes.fromhex(expression) if key == "hex" else expression.casefold().encode("utf-8")
             )
             field, sep, expected = expression.partition("=")
-            for row in rows:
-                frame, summary = row.entry.frame, row.summary
+            for entry, summary in rows:
+                frame = entry.frame
                 if key == "hex":
                     ok = needle in frame.data
                 elif key == "field":
@@ -914,7 +1044,7 @@ class Window(QMainWindow):
                             summary.destination,
                             summary.protocol,
                             summary.info,
-                            row.entry.comment,
+                            entry.comment,
                         )
                     ).casefold()
                     ok = expression.casefold() in values or needle in frame.data.lower()
@@ -936,6 +1066,23 @@ class Window(QMainWindow):
             self.update_status()
 
         self.work("filter", matches, show)
+
+    def filter_conversation(self, flow):
+        self.proxy.conversation = flow
+        self.clear_conversation_button.setVisible(flow is not None)
+        self.proxy.invalidateFilter()
+        if flow is not None:
+            protocol, a, b = flow
+            self.statusBar().showMessage(
+                f"{protocol} · {endpoint_label(a)} ↔ {endpoint_label(b)}", 5000
+            )
+        self.update_status()
+
+    def set_grouping(self, key):
+        self.group_actions[key].setChecked(True)
+        if key != self.proxy.grouping:
+            self.proxy.grouping = key
+            self.proxy.invalidate()
 
     def columns_menu(self, point):
         menu = QMenu(self)
@@ -1113,32 +1260,57 @@ class Window(QMainWindow):
         def show(nodes):
             if self.current is None or self.model.rows[self.current].entry.frame is not entry.frame:
                 return
-            self.current_fields += (Field("tshark", "TShark", children=nodes),)
-            self.tree.set_fields(self.current_fields, self.working)
+            self.add_dissected_fields("tshark", "TShark", nodes)
 
         self.work("tshark", lambda: dissect(entry.frame.load()), show)
 
+    def add_dissected_fields(self, name, label, nodes):
+        self.current_fields = tuple(field for field in self.current_fields if field.name != name)
+        self.current_fields += (Field(name, label, children=nodes),)
+        self.tree.set_fields(self.current_fields, self.working)
+
+    def context_dissection(self):
+        reference = self.selected_frame
+        if reference is None or self.capture is not None:
+            return
+        frames = tuple(row.entry.frame for row in self.model.rows)
+
+        def read():
+            return dissect_in_context((item.load() for item in frames), reference.number)
+
+        def show(nodes):
+            if self.selected_frame is reference:
+                self.add_dissected_fields(
+                    "tshark.context", self.tr("TShark capture context"), nodes
+                )
+                self.statusBar().showMessage(self.tr("Context dissection complete"), 5000)
+
+        if self.work("context", read, show):
+            self.statusBar().showMessage(self.tr("Dissecting capture context…"))
+
     def show_payload(self):
-        if self.current is None:
+        reference = self.selected_frame
+        if reference is None:
             return
-        frame = self.model.rows[self.current].entry.frame
         data = self.working.data
-        span = decode(with_data(frame.load(), data)).payload
-        if span is None:
-            self.payload.set_views(
-                {self.tr("Summary"): self.tr("The selected frame has no mapped payload.")}
-            )
-            self.reveal("payload")
-            return
+
+        def read():
+            span = decode(with_data(reference.load(), data)).payload
+            return inspect_payload(span.read(data)) if span is not None else {}
 
         def show(views):
-            if self.current is not None and self.model.rows[self.current].entry.frame is frame:
+            if self.selected_frame is reference and self.working.data is data:
+                if not views:
+                    views = {
+                        self.tr("Summary"): self.tr("The selected frame has no mapped payload.")
+                    }
                 self.payload.set_views(views)
                 self.reveal("payload")
 
-        self.work("payload", lambda: inspect_payload(span.read(data)), show)
+        self.work("payload", read, show)
 
     def flows(self):
+        revision = self.workspace_revision
         rows = tuple((row.entry.frame, row.summary) for row in self.model.rows)
 
         def calculate():
@@ -1158,8 +1330,11 @@ class Window(QMainWindow):
             return flows, protocols, endpoints, distribution
 
         def show(data):
+            if revision != self.workspace_revision:
+                return
             flows, protocols, endpoints, distribution = data
             self.last_flows = flows
+            self.conversation_panel.set_rows(flows)
             self.analysis.set_views(
                 {
                     self.tr("Conversations"): "\n".join(
@@ -1182,7 +1357,7 @@ class Window(QMainWindow):
                     ),
                 }
             )
-            self.reveal("analysis")
+            self.reveal("conversations") if flows else self.reveal("analysis")
 
         self.work("flows", calculate, show)
 
@@ -1248,10 +1423,16 @@ class Window(QMainWindow):
         )
         if not accepted:
             return
-        source, destination = choices[labels.index(label)]
+        self.open_stream(*choices[labels.index(label)])
+
+    def open_stream(self, source, destination):
+        label = f"{endpoint_label(source)} → {endpoint_label(destination)}"
+        revision = self.workspace_revision
         frames = tuple(row.entry.frame for row in self.model.rows)
 
         def show(result):
+            if revision != self.workspace_revision:
+                return
             header = self.tr("TCP stream preview") + f"\n{label}\n"
             summary = (
                 f"{len(result.chunks)} continuous ranges · {result.gaps} missing bytes · "
@@ -1308,22 +1489,32 @@ class Window(QMainWindow):
         self.work("compare", changes, show)
 
     def checksums(self, fix):
-        if self.current is None:
+        reference = self.selected_frame
+        if reference is None or (fix and self.capture is not None):
             return
-        frame = with_data(self.model.rows[self.current].entry.frame.load(), self.working.data)
-        fixed, checks = validate(frame, fix)
-        if fix and fixed != frame.data:
-            self.working.replace(Span(0, len(fixed)), fixed, "Recalculate checksums")
-            self.edited()
-        results = "\n".join(f"{check.name}: {check.detail}" for check in checks)
-        self.analysis.set_views(
-            {
-                self.tr("Validation"): results
-                + "\n\n"
-                + self.tr("Cryptographic integrity was not assessed.")
-            }
-        )
-        self.reveal("analysis")
+        data = self.working.data
+
+        def check():
+            return validate(with_data(reference.load(), data), fix)
+
+        def show(result):
+            if self.selected_frame is not reference or self.working.data is not data:
+                return
+            corrected, checks = result
+            if fix and corrected != data:
+                self.working.replace(Span(0, len(corrected)), corrected, "Recalculate checksums")
+                self.edited()
+            results = "\n".join(f"{item.name}: {item.detail}" for item in checks)
+            self.analysis.set_views(
+                {
+                    self.tr("Validation"): results
+                    + "\n\n"
+                    + self.tr("Cryptographic integrity was not assessed.")
+                }
+            )
+            self.reveal("analysis")
+
+        self.work("checksum", check, show)
 
     def generate_template(self):
         if self.current is None:
@@ -1474,6 +1665,7 @@ class Window(QMainWindow):
                 "expression": self.filter_entry.currentText(),
                 "matches": sorted(self.proxy.matches) if self.proxy.matches is not None else None,
                 "hide_ignored": self.proxy.hide_ignored,
+                "grouping": self.proxy.grouping,
             },
         }
 

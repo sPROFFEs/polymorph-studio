@@ -53,6 +53,68 @@
         </message>
     </context>
     <context>
+        <name>ConversationModel</name>
+        <message>
+            <source>Protocol</source>
+            <translation>Protocolo</translation>
+        </message>
+        <message>
+            <source>Endpoint A</source>
+            <translation>Extremo A</translation>
+        </message>
+        <message>
+            <source>Endpoint B</source>
+            <translation>Extremo B</translation>
+        </message>
+        <message>
+            <source>Frames A → B</source>
+            <translation>Tramas A → B</translation>
+        </message>
+        <message>
+            <source>Frames B → A</source>
+            <translation>Tramas B → A</translation>
+        </message>
+        <message>
+            <source>Bytes A → B</source>
+            <translation>Bytes A → B</translation>
+        </message>
+        <message>
+            <source>Bytes B → A</source>
+            <translation>Bytes B → A</translation>
+        </message>
+        <message>
+            <source>Duration (s)</source>
+            <translation>Duración (s)</translation>
+        </message>
+    </context>
+    <context>
+        <name>ConversationPanel</name>
+        <message>
+            <source>Conversation statistics</source>
+            <translation>Estadísticas de conversaciones</translation>
+        </message>
+        <message>
+            <source>Show packets</source>
+            <translation>Mostrar paquetes</translation>
+        </message>
+        <message>
+            <source>Filter the packet table to this conversation</source>
+            <translation>Mostrar solo los paquetes de esta conversación</translation>
+        </message>
+        <message>
+            <source>Follow A → B</source>
+            <translation>Seguir A → B</translation>
+        </message>
+        <message>
+            <source>Follow B → A</source>
+            <translation>Seguir B → A</translation>
+        </message>
+        <message>
+            <source>Preview captured TCP payload in this direction</source>
+            <translation>Previsualizar la carga útil TCP capturada en esta dirección</translation>
+        </message>
+    </context>
+    <context>
         <name>DefinitionPanel</name>
         <message>
             <source>Name</source>
@@ -1128,6 +1190,58 @@
         <message>
             <source>Use temporary disk storage from the start</source>
             <translation>Usar almacenamiento temporal en disco desde el inicio</translation>
+        </message>
+        <message>
+            <source>Clear conversation</source>
+            <translation>Borrar selección de conversación</translation>
+        </message>
+        <message>
+            <source>Show packets from all conversations</source>
+            <translation>Mostrar paquetes de todas las conversaciones</translation>
+        </message>
+        <message>
+            <source>Group packet table</source>
+            <translation>Agrupar tabla de paquetes</translation>
+        </message>
+        <message>
+            <source>None</source>
+            <translation>Ninguna</translation>
+        </message>
+        <message>
+            <source>By Protocol</source>
+            <translation>Por protocolo</translation>
+        </message>
+        <message>
+            <source>By Conversation</source>
+            <translation>Por conversación</translation>
+        </message>
+        <message>
+            <source>Dissect Selected Frame in Capture Context</source>
+            <translation>Diseccionar la trama seleccionada en el contexto de la captura</translation>
+        </message>
+        <message>
+            <source>Validate BPF…</source>
+            <translation>Validar BPF…</translation>
+        </message>
+        <message>
+            <source>Validating capture filter…</source>
+            <translation>Validando el filtro de captura…</translation>
+        </message>
+        <message>
+            <source>Dumpcap compiled the filter for the selected interfaces.</source>
+            <translation>Dumpcap compiló el filtro para las interfaces seleccionadas.</translation>
+        </message>
+        <message>
+            <source>TShark capture context</source>
+            <translation>Contexto de captura de TShark</translation>
+        </message>
+        <message>
+            <source>Context dissection complete</source>
+            <translation>Disección contextual terminada</translation>
+        </message>
+        <message>
+            <source>Dissecting capture context…</source>
+            <translation>Diseccionando el contexto de la captura…</translation>
         </message>
     </context>
 </TS>

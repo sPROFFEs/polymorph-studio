@@ -14,6 +14,8 @@ from threading import Event
 from polymorph.backends.capture import export_capture, read_stream
 from polymorph.core.frames import Field, Frame, Span
 
+NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 
 def executable(name: str) -> str | None:
     candidate = shutil.which(name)
@@ -28,22 +30,39 @@ def executable(name: str) -> str | None:
     return candidate
 
 
-def command(name: str, *args: str, timeout: float = 25) -> str:
+def command(
+    name: str,
+    *args: str,
+    timeout: float = 25,
+    max_output: int = 64 * 1024 * 1024,
+    require_output: bool = False,
+) -> str:
     tool = executable(name)
     if not tool:
         raise RuntimeError(f"{name} is unavailable. Install Wireshark command-line tools.")
-    result = subprocess.run(
-        [tool, *args],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=timeout,
-        check=False,
-        stdin=subprocess.DEVNULL,
-    )
-    if result.returncode:
-        message = result.stderr.decode("utf-8", "replace").strip()
-        raise RuntimeError(f"{name}: {message[-2000:] or result.returncode}")
-    return result.stdout.decode("utf-8", "replace")
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        result = subprocess.run(
+            [tool, *args],
+            stdout=output,
+            stderr=errors,
+            timeout=timeout,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            creationflags=NO_CONSOLE,
+        )
+        size_out = output.seek(0, os.SEEK_END)
+        if result.returncode or (require_output and not size_out):
+            size = errors.seek(0, os.SEEK_END)
+            errors.seek(max(0, size - 4096))
+            message = errors.read().decode("utf-8", "replace").strip()
+            detail = message[-2000:] or (
+                f"exit status {result.returncode}" if result.returncode else "no output"
+            )
+            raise RuntimeError(f"{name}: {detail}")
+        if size_out > max_output:
+            raise ValueError(f"{name} output exceeds the configured limit")
+        output.seek(0)
+        return output.read().decode("utf-8", "replace")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,13 +82,42 @@ def interfaces() -> tuple[CaptureInterface, ...]:
     return tuple(results)
 
 
+def _capture_arguments(names: tuple[str, ...], bpf: str) -> list[str]:
+    available = {device.name for device in interfaces()}
+    if not names or any(name not in available for name in names):
+        raise ValueError("Select an available capture interface.")
+    args: list[str] = []
+    for name in names:
+        args.extend(("-i", name))
+        if bpf:
+            args.extend(("-f", bpf))
+    return args
+
+
+def validate_capture_filter(names: tuple[str, ...], bpf: str) -> None:
+    """Ask dumpcap to compile BPF for each selected link and exit."""
+    if not bpf.strip():
+        raise ValueError("Enter a BPF capture filter.")
+    arguments = _capture_arguments(names, bpf)
+    for start in range(0, len(arguments), 4):
+        output = command(
+            "dumpcap",
+            "-d",
+            *arguments[start : start + 4],
+            require_output=True,
+            max_output=256 * 1024,
+        )
+        if not re.search(r"^\(\d+\)\s", output, re.MULTILINE):
+            raise RuntimeError("dumpcap did not return compiled BPF instructions")
+
+
 def field_catalog() -> tuple[str, ...]:
     fields = set()
     for line in command("tshark", "-G", "fields").splitlines():
         columns = line.split("\t")
         if len(columns) >= 3 and columns[0] in ("F", "P"):
             fields.add(columns[2])
-    return tuple(sorted(fields))
+    return tuple(sorted(fields, key=str.casefold))
 
 
 def display_matches(frames: Iterable[Frame], expression: str) -> set[int]:
@@ -96,10 +144,11 @@ def display_matches(frames: Iterable[Frame], expression: str) -> set[int]:
             "frame.number",
             timeout=60,
         )
-        return {numbers[int(line) - 1] for line in output.splitlines() if line.isdecimal()}
+        indexes = (int(line) for line in output.splitlines() if line.isdecimal() and len(line) < 10)
+        return {numbers[index - 1] for index in indexes if 1 <= index <= len(numbers)}
 
 
-def _pdml_node(element: ET.Element, data: bytes, depth: int) -> Field:
+def _pdml_node(element: ET.Element, data: bytes | None, depth: int) -> Field:
     name = element.get("name", "")
     label = element.get("showname") or name or element.tag
     value = element.get("show", "")
@@ -107,7 +156,13 @@ def _pdml_node(element: ET.Element, data: bytes, depth: int) -> Field:
     size = element.get("size", "").strip()
     wire = element.get("unmaskedvalue") or element.get("value", "")
     span = None
-    if offset.isdecimal() and size.isdecimal() and len(offset) < 10 and len(size) < 10:
+    if (
+        data is not None
+        and offset.isdecimal()
+        and size.isdecimal()
+        and len(offset) < 10
+        and len(size) < 10
+    ):
         start, length = int(offset), int(size)
         if length and start + length <= len(data):
             if element.tag == "field" and element.get("hide") != "yes" and wire:
@@ -126,12 +181,8 @@ def _pdml_node(element: ET.Element, data: bytes, depth: int) -> Field:
     return Field(name, label, value, span, children=children)
 
 
-def dissect(frame: Frame) -> tuple[Field, ...]:
-    with tempfile.TemporaryDirectory(prefix="polymorph-dissect-") as directory:
-        path = Path(directory) / "packet.pcapng"
-        export_capture(path, (frame,))
-        output = command("tshark", "-n", "-r", str(path), "-T", "pdml")
-    if len(output) > 16 * 1024 * 1024 or "<!DOCTYPE" in output.upper():
+def _parse_pdml(output: str, data: bytes | None) -> tuple[Field, ...]:
+    if "<!DOCTYPE" in output.upper():
         raise ValueError("TShark returned an unsupported PDML document")
     try:
         root = ET.fromstring(output)
@@ -140,7 +191,47 @@ def dissect(frame: Frame) -> tuple[Field, ...]:
     packet = root.find("packet")
     if packet is None:
         return ()
-    return tuple(_pdml_node(node, frame.data, 0) for node in packet if node.tag == "proto")
+    return tuple(_pdml_node(node, data, 0) for node in packet if node.tag == "proto")
+
+
+def dissect(frame: Frame) -> tuple[Field, ...]:
+    with tempfile.TemporaryDirectory(prefix="polymorph-dissect-") as directory:
+        path = Path(directory) / "packet.pcapng"
+        export_capture(path, (frame,))
+        output = command("tshark", "-n", "-r", str(path), "-T", "pdml", max_output=16 * 1024 * 1024)
+    return _parse_pdml(output, frame.data)
+
+
+def dissect_in_context(frames: Iterable[Frame], frame_number: int) -> tuple[Field, ...]:
+    """Run two-pass dissection on a snapshot and return context fields without physical spans."""
+    position = None
+
+    def indexed() -> Iterator[Frame]:
+        nonlocal position
+        for index, frame in enumerate(frames, 1):
+            if frame.number == frame_number:
+                position = index
+            yield frame
+
+    with tempfile.TemporaryDirectory(prefix="polymorph-context-") as directory:
+        path = Path(directory) / "snapshot.pcapng"
+        export_capture(path, indexed())
+        if position is None:
+            raise ValueError("The selected frame is outside the capture snapshot")
+        output = command(
+            "tshark",
+            "-n",
+            "-2",
+            "-r",
+            str(path),
+            "-Y",
+            f"frame.number == {position}",
+            "-T",
+            "pdml",
+            timeout=90,
+            max_output=16 * 1024 * 1024,
+        )
+    return _parse_pdml(output, None)
 
 
 class PassiveCapture:
@@ -164,19 +255,16 @@ class PassiveCapture:
         tool = executable("dumpcap")
         if not tool:
             raise RuntimeError("Install dumpcap (Wireshark) to capture live traffic.")
-        available = {device.name for device in interfaces()}
-        if not self.names or any(name not in available for name in self.names):
-            raise ValueError("Select an available capture interface.")
-        args = [tool, "-q", "-w", "-"]
-        for name in self.names:
-            args.extend(("-i", name))
-            if self.bpf:
-                args.extend(("-f", self.bpf))
+        args = [tool, "-q", "-w", "-", *_capture_arguments(self.names, self.bpf)]
         if self.stop_requested.is_set():
             return
         with tempfile.TemporaryFile() as errors:
             with subprocess.Popen(
-                args, stdout=subprocess.PIPE, stderr=errors, stdin=subprocess.DEVNULL
+                args,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+                stdin=subprocess.DEVNULL,
+                creationflags=NO_CONSOLE,
             ) as process:
                 self.process = process
                 try:

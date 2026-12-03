@@ -11,6 +11,12 @@ Use Python 3.11–3.13 and an isolated environment. The optional classic console
 
 In PowerShell set $env:QT_QPA_PLATFORM = "offscreen" before the last two commands. TShark integration tests skip when the executable is absent. CI includes TShark on Linux. The normal suite uses synthetic traffic bytes, an isolated helper process and temporary SQLite files. It runs without opening live interfaces or requesting system privileges.
 
+The dedicated passive capture workflow tests Linux loopback traffic in an isolated network namespace. A local Linux host that permits user namespaces can run the same opt-in smoke test:
+
+    unshare -Urn sh -c 'ip link set lo up && exec python tests/live_capture_smoke.py'
+
+This requires dumpcap. It verifies successful BPF compilation, rejection of an invalid filter, capture on lo and any, mixed link types in the output, and helper shutdown.
+
 To update the Spanish catalog:
 
     pyside6-lupdate polymorph/gui/*.py -locations none -no-obsolete -ts polymorph/gui/es.ts

@@ -1,9 +1,10 @@
 """Capture workspace records shared by UI models and background jobs."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from polymorph.backends.capture import read_capture
+from polymorph.core.analysis import FlowKey, flow_key
 from polymorph.core.decode import decode
 from polymorph.core.frames import Frame, PacketInfo
 from polymorph.core.sessions import Entry, open_session_entries
@@ -26,6 +27,10 @@ class WorkspaceEntry:
 class Row:
     entry: WorkspaceEntry
     summary: PacketInfo
+    flow: FlowKey | None = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.flow = flow_key(self.summary)
 
 
 @dataclass(slots=True)

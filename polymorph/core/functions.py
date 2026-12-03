@@ -44,6 +44,7 @@ def run_source(source: str, data: bytes) -> tuple[bool, str]:
                 stderr=subprocess.DEVNULL,
                 timeout=5,
                 check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             returncode = completed.returncode
         except subprocess.TimeoutExpired:

@@ -9,10 +9,33 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Protocol
 
 from polymorph.core.frames import Frame, PacketInfo
 
 Endpoint = tuple[str, int]
+FlowKey = tuple[str, Endpoint, Endpoint]
+
+
+class FrameMetadata(Protocol):
+    @property
+    def timestamp_ns(self) -> int | None: ...
+
+    @property
+    def wire_length(self) -> int: ...
+
+
+def flow_key(summary: PacketInfo) -> FlowKey | None:
+    if (
+        summary.protocol not in ("TCP", "UDP")
+        or summary.source_port is None
+        or summary.destination_port is None
+    ):
+        return None
+    a, b = sorted(
+        ((summary.source, summary.source_port), (summary.destination, summary.destination_port))
+    )
+    return summary.protocol, a, b
 
 
 @dataclass
@@ -27,16 +50,22 @@ class Conversation:
     first: int | None = None
     last: int | None = None
 
+    @property
+    def key(self) -> FlowKey:
+        return self.protocol, self.a, self.b
 
-def conversations(rows: Iterable[tuple[Frame, PacketInfo]]) -> tuple[Conversation, ...]:
-    entries: dict[tuple[str, Endpoint, Endpoint], Conversation] = {}
+
+def conversations(rows: Iterable[tuple[FrameMetadata, PacketInfo]]) -> tuple[Conversation, ...]:
+    entries: dict[FlowKey, Conversation] = {}
     for frame, summary in rows:
-        if summary.source_port is None or summary.destination_port is None:
+        key = flow_key(summary)
+        if key is None:
             continue
+        flow = entries.get(key)
+        if flow is None:
+            flow = entries[key] = Conversation(*key)
+        a = flow.a
         source = (summary.source, summary.source_port)
-        destination = (summary.destination, summary.destination_port)
-        a, b = sorted((source, destination))
-        flow = entries.setdefault((summary.protocol, a, b), Conversation(summary.protocol, a, b))
         if source == a:
             flow.packets_ab += 1
             flow.bytes_ab += frame.wire_length
