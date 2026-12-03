@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polymorph-studio"
+version = "2.2.0"
+description = "Desktop packet capture analysis and protocol workbench"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = "GPL-2.0-only"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["PySide6-Essentials==6.9.3"]
+legacy = [
+    "construct==2.10.70", "scapy==2.6.1", "hexdump==3.3",
+    "termcolor==3.1.0", "prompt-toolkit==3.0.51",
+    "texttable==1.7.0", "python-dateutil==2.9.0.post0",
+]
+dev = [
+    "pytest==8.4.0", "pytest-cov==6.2.1",
+    "ruff==0.11.13", "mypy==1.16.1",
+]
+build = ["pyinstaller==6.14.2"]
+
+[project.scripts]
+polymorph = "polymorph.cli:main"
+
+[project.gui-scripts]
+polymorph-studio = "polymorph.gui.app:main"
+
+[project.urls]
+Repository = "https://github.com/sPROFFEs/polymorph-studio"
+Issues = "https://github.com/sPROFFEs/polymorph-studio/issues"
+
+[tool.setuptools.packages.find]
+include = ["polymorph*"]
+exclude = ["polymorph.spoofs*"]
+
+[tool.setuptools.package-data]
+"polymorph.gui" = ["*.qm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+include = ["polymorph/core/**/*.py", "polymorph/backends/**/*.py", "polymorph/gui/**/*.py", "polymorph/cli.py", "tests/**/*.py", "packaging/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["polymorph/core", "polymorph/backends", "polymorph/cli.py"]
+strict = true
+follow_imports = "silent"

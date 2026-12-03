@@ -12,13 +12,12 @@ from collections import OrderedDict
 from polymorph.UI.command_parser import CommandParser
 from polymorph.UI.layerinterface import LayerInterface
 from polymorph.tlayer import TLayer
-from polymorph.interceptor import Interceptor
 from termcolor import colored
 import hexdump
 import os
-from os.path import dirname, join
-import importlib
-import polymorph.functions
+from os.path import join
+import subprocess
+from pathlib import Path
 import platform
 from shutil import copyfile
 
@@ -46,7 +45,8 @@ class TemplateInterface(Interface):
         self._t = template
         self._index = index
         self._poisoner = poisoner
-        self._funcs_path = dirname(polymorph.functions.__file__)
+        self._funcs_path = template._funcs_path
+        self._funcs_path.mkdir(parents=True, exist_ok=True)
 
     def run(self):
         """Runs the interface and waits for user input commands."""
@@ -278,11 +278,17 @@ class TemplateInterface(Interface):
                     return
             # Adds a function
             elif args['-a']:
+                if not args["-a"].isidentifier():
+                    Interface._print_error("Invalid Python function name")
+                    return
                 # Create the new file if not exists
                 if not os.path.isfile(join(self._funcs_path, args["-a"] + ".py")):
                     self._create_func(args["-a"])
-                ret = os.system("%s %s.py" % (
-                    args["-e"], join(self._funcs_path, args["-a"])))
+                try:
+                    ret = subprocess.run([args["-e"], join(self._funcs_path, args["-a"] + ".py")],
+                                         check=False).returncode
+                except OSError:
+                    ret = 1
                 if ret != 0:
                     Interface._print_error(
                         "The editor is not installed or is not in the PATH")
@@ -308,7 +314,7 @@ class TemplateInterface(Interface):
                 try:
                     self._add_func(name)
                     Interface._print_info("Function %s imported" % args['-i'])
-                except ModuleNotFoundError:
+                except (OSError, ValueError, SyntaxError):
                     Interface._print_error(
                         "The function %s is not in disk" % args['-i'])
                     print("(Please place your .py file in correct path)")
@@ -322,10 +328,10 @@ class TemplateInterface(Interface):
 
     def _add_func(self, name):
         """Adds a new function to the `Template`."""
-        m = importlib.import_module(
-            "polymorph.functions.%s" % name)
-        importlib.reload(m)
-        self._t.add_function(name, getattr(m, dir(m)[-1]))
+        if not name.isidentifier():
+            raise ValueError("Invalid function name")
+        source = (Path(self._funcs_path) / f"{name}.py").read_text(encoding="utf-8")
+        self._t.add_function(name, source)
 
     @staticmethod
     def _function_opts():
@@ -634,32 +640,7 @@ class TemplateInterface(Interface):
         return opts
 
     def _intercept(self, command):
-        """Starts intercepting packets between two machines"""
-        if len(command) == 1:
-            i = Interceptor(self._t)
-            i.intercept()
-            return
-        # Parsing arguments
-        cp = CommandParser(TemplateInterface._intercept_opts())
-        args = cp.parse(command)
-        if not args:
-            Interface._argument_error()
-            return
-        # Print the help
-        if args["-h"]:
-            Interface.print_help(TemplateInterface._intercept_help())
-        # Add localhost iptables rule
-        elif args["-localhost"]:
-            i = Interceptor(
-                self._t,
-                iptables_rule="iptables -I OUTPUT -j NFQUEUE --queue-num 1",
-                ip6tables_rule="ip6tables -I OUTPUT -j NFQUEUE --queue-num 1")
-            i.intercept()
-        # Adds a new iptables rule
-        elif args["-ipt"] or args["-ip6t"]:
-            i = Interceptor(self._t, iptables_rule=args["-ipt"],
-                            ip6tables_rule=args["-ip6t"])
-            i.intercept()
+        self._print_error("Legacy active interception is unavailable.")
 
     @staticmethod
     def _intercept_help():

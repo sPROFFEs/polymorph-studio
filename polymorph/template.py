@@ -7,11 +7,13 @@ from polymorph.tlayer import TLayer
 from polymorph.tfield import TField
 from collections import OrderedDict
 from datetime import datetime
-import dill
-from dill.source import getsource
+import ast
+import inspect
+import re
+from pathlib import Path
+from textwrap import dedent
+import warnings
 from termcolor import colored
-from os.path import dirname
-import polymorph.functions
 from os import listdir
 from os.path import isfile, join
 from polymorph.ftype import Ftype
@@ -53,7 +55,7 @@ class Template:
         if from_path:
             self.read(from_path)
         # Path to custom functions
-        self._funcs_path = dirname(polymorph.functions.__file__)
+        self._funcs_path = Path.home() / ".polymorph" / "functions"
 
     def __repr__(self):
         return "<template.Template: %s>" % "/".join(self.layernames())
@@ -150,10 +152,12 @@ class Template:
             Source code of the function.
 
         """
-        path = "%s/%s.py" % (self._funcs_path, name)
-        if isfile(path):
-            return open(path).read()
-        return "[!] File is not in disk"
+        if name in self._functions:
+            return self._functions[name]
+        if not name.isidentifier():
+            raise ValueError("Invalid function name")
+        path = Path(self._funcs_path) / f"{name}.py"
+        return path.read_text(encoding="utf-8") if path.is_file() else "[!] File is not in disk"
 
     def function_names(self):
         """Returns a list with all the existing functions names.
@@ -165,36 +169,22 @@ class Template:
         """
         return list(self._functions)
 
-    def get_function(self, name):
-        """Returns a function object.
-
-        Parameters
-        ----------
-        name : :obj:`str`
-            Name of the function.
-
-        Returns
-        -------
-        :obj: `function`
-            Function obtained.
-
-        """
-        f = bytearray.fromhex(self._functions[name])
-        return dill.loads(f)
+    def get_function(self, name, *, trusted=False):
+        """Load a function only when the caller explicitly trusts its source."""
+        if not trusted:
+            raise PermissionError("Explicit trust is required to run Python source")
+        namespace = {"__name__": "__polymorph_function__"}
+        exec(compile(self._functions[name], "<template function>", "exec"), namespace)
+        return namespace[name]
 
     def add_function(self, name, func):
-        """Add a new function that will be executed when intercepting packets.
-
-        Parameters
-        ----------
-        name : :obj:`str`
-            Name to identify the function in the `Template`.
-        func : :obj:`function`
-            Pointer to a function.
-
-        """
-        fdump = dill.dumps(func)
-        self._functions[name] = fdump.hex()
+        source = func if isinstance(func, str) else dedent(inspect.getsource(func))
+        if not name.isidentifier() or not isinstance(source, str):
+            raise ValueError("Invalid function source")
+        tree = ast.parse(source)
+        if not any(isinstance(node, ast.FunctionDef) and node.name == name for node in tree.body):
+            raise ValueError("Source must define the named function")
+        self._functions[name] = source
 
     def change_func_pos(self, index, newindex):
         """Changes the position of a particular function.
@@ -339,7 +329,7 @@ class Template:
 
         """
         layer = self.getlayer(layername)
-        return layer[fieldname].valuehex
+        return layer[fieldname].hex()
 
     def show(self):
         """Pretty print of the `Template` with field types."""
@@ -371,7 +361,7 @@ class Template:
         t = Texttable()
         rows = [["Order", "Functions"]]
         func_names = list(self._functions)
-        if fnum and verbose:
+        if fnum is not None and verbose:
             name = func_names[fnum]            
             print(get_source(name))
         elif verbose:
@@ -396,6 +386,8 @@ class Template:
             functions.
 
         """
+        if not self._funcs_path.is_dir():
+            return
         func_names = [f[:-3]
                       for f in listdir(self._funcs_path)
                       if isfile(join(self._funcs_path, f))
@@ -423,6 +415,7 @@ class Template:
                             ("Version", self._version),
                             ("Timestamp", self._timestamp),
                             ("Functions", self._functions),
+                            ("FunctionFormat", "python-source-v1"),
                             ("layers", [l.dict()
                                         for l in self._layers.values()]),
                             ("raw", self._raw.hex())])
@@ -436,25 +429,35 @@ class Template:
             Path from which the template will be read.
 
         """
-        with open(path) as t:
-            template = json.load(t)
+        with open(path, encoding="utf-8") as t:
+            content = t.read(16 * 1024 * 1024 + 1)
+        if len(content) > 16 * 1024 * 1024:
+            raise ValueError("Template exceeds the import limit")
+        template = json.loads(content)
         # Reading and loading the template
         self._name = template['Name']
         self._version = template['Version']
         self._timestamp = template['Timestamp']
         self._description = template['Description']
         self._raw = bytes.fromhex(template['raw'])
-        self._functions = template['Functions']
+        self._functions = OrderedDict()
+        self._layers = OrderedDict()
+        if template.get("FunctionFormat") == "python-source-v1":
+            for name, source in template["Functions"].items():
+                self.add_function(name, source)
+        elif template.get("Functions"):
+            warnings.warn("Serialized template functions were skipped; import their .py sources instead",
+                          UserWarning, stacklevel=2)
         # Reading and loading the layers
         for layer in template['layers']:
             l = TLayer(layer['name'], pkt_raw=self._raw,
-                       lslice=eval(layer['lslice']))
+                       lslice=_parse_slice(layer['lslice'], len(self._raw)))
             # Reading the structs
             structs = layer["structs"]
             # Reading and loading the fields
             for field in layer['fields']:
                 f = TField(fname=field['name'],
-                           fslice=eval(field['slice']),
+                           fslice=_parse_slice(field['slice'], len(self._raw)),
                            fsize=field['size'],
                            pkt_raw=self._raw,
                            trepr=field['trepr'],
@@ -470,3 +473,13 @@ class Template:
                 l.add_struct(f, structs[f]['fdeps'],
                              structs[f]['sb'], structs[f]['exp'])
             self.addlayer(l)
+
+
+def _parse_slice(value, limit):
+    match = re.fullmatch(r"slice\(\s*(\d{1,9})\s*,\s*(\d{1,9})\s*,\s*(?:None|1)\s*\)", value)
+    if not match:
+        raise ValueError("Expected a bounded, contiguous slice")
+    start, stop = map(int, match.groups())
+    if not 0 <= start <= stop <= limit:
+        raise ValueError("Template slice is outside its packet")
+    return slice(start, stop)

@@ -1,0 +1,11 @@
+# Changelog
+
+## 2.2.0 — Desktop modernization (unreleased)
+
+- Added the Qt desktop workspace, offline inspection, passive capture controls, independent byte and field editing, and versioned SQLite sessions.
+- Introduced declarative protocol definitions, offline rule simulation, payload views, conversation statistics, explicit Python sample execution and offline documentation.
+- Added configurable workspace limits and a spool that moves original frames to temporary storage. The desktop reads frame details on selection and streams session imports and exports.
+- Added a headless CLI and replaced legacy template slice and layout evaluation with bounded parsing. Classic serialized callbacks are skipped with a warning. Import original Python source to retain it.
+- Replaced shared classic packet buffers and fixed masked writes. Classic packet offsets are now relative to the frame supplied by the caller. Classic capture template generation uses the built-in physical decoder and optional TShark display filtering.
+- Retired in-process interception, global firewall cleanup, and ARP redirection from supported entry points.
+- Switched installation metadata from the inconsistent MIT label to GPL-2.0-only and added native build and release workflows.

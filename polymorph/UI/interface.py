@@ -6,8 +6,6 @@ import hexdump
 from termcolor import colored
 import sys
 from prompt_toolkit.shortcuts import confirm
-from polymorph.utils import set_ip_forwarding
-from polymorph.utils import get_arpspoofer
 from polymorph.UI.command_parser import CommandParser
 from collections import OrderedDict
 import os
@@ -48,47 +46,11 @@ class Interface(object):
     def exit_program(self):
         answer = confirm("Are you sure you want to exit?")
         if answer:
-            if self._poisoner:
-                set_ip_forwarding(0)
-                Interface._print_info("Stopping the arp spoofer")
-                self._poisoner.stop()
             print("\nBye Bye! See you soon!")
             sys.exit()
 
     def _spoof(self, command):
-        """Handles the spoof command and the options."""
-        # No command options
-        if len(command) == 1:
-            # Print the help
-            Interface.print_help(Interface._spoof_help())
-        else:
-            # Parsing the command arguments
-            cp = CommandParser(Interface._spoof_opts())
-            args = cp.parse(command)
-            if not args:
-                Interface._argument_error()
-                return
-            # Print the help
-            if args["-h"]:
-                Interface.print_help(Interface._spoof_help())
-                return
-            # Spoof between machines
-            if args["-t"] and args["-g"]:
-                # Set ip forwarding in Linux Operating systems
-                set_ip_forwarding(1)
-                try:
-                    # Getting the poisoner
-                    self._poisoner = get_arpspoofer(
-                        args["-t"], args["-g"], args["-i"])
-                    self._poisoner.start()
-                    Interface._print_info(
-                        "ARP spoofing started between %s and %s" % (args["-g"], args["-t"]))
-                except:
-                    Interface._print_error("Invalid target(s) or gateway")
-                    set_ip_forwarding(0)
-            else:
-                Interface._print_error(
-                    "Missing argument '-t' or '-g' (-h to show the options)")
+        self._print_error("Legacy ARP redirection is unavailable in this interface.")
 
     @staticmethod
     def _spoof_opts():
@@ -123,7 +85,7 @@ class Interface(object):
 
     @staticmethod
     def _clear():
-        os.system('clear')
+        print("\033[2J\033[H", end="")
 
     @staticmethod
     def _wrong_command():

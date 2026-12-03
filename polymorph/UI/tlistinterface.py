@@ -9,6 +9,7 @@ from collections import OrderedDict
 from polymorph.UI.command_parser import CommandParser
 from polymorph.UI.templateinterface import TemplateInterface
 import os
+import subprocess
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
@@ -163,11 +164,7 @@ class TListInterface(Interface):
         """Opens Wireshark with the actual `Template` List in pcap format."""
         if len(command) == 1:
             Interface._print_info("Opening Wireshark...")
-            if self._userfilter:
-                os.system("nohup wireshark -R %s %s &" %
-                          (self._userfilter, self._t.pcap_path))
-            else:
-                os.system("nohup wireshark %s &" % self._t.pcap_path)
+            self._open_wireshark("wireshark")
             return
         # Parsing arguments
         cp = CommandParser(TListInterface._wireshark_opts())
@@ -181,8 +178,16 @@ class TListInterface(Interface):
         # Select a new path for the Wireshark binary
         elif args["-p"]:
             Interface._print_info("Opening Wireshark...")
-            os.system("nohup %s %s &" %
-                      (args["-p"], join(self._polym_path, ".tmp.pcap")))
+            self._open_wireshark(args["-p"])
+
+    def _open_wireshark(self, binary):
+        args = [binary, "-r", os.path.abspath(self._t.pcap_path)]
+        if self._userfilter:
+            args.extend(("-Y", self._userfilter))
+        try:
+            subprocess.Popen(args, stdin=subprocess.DEVNULL)
+        except OSError as error:
+            Interface._print_error(str(error))
 
     @staticmethod
     def _wireshark_help():

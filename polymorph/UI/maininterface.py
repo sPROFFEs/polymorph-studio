@@ -6,7 +6,7 @@ from polymorph.UI.interface import Interface
 from prompt_toolkit import PromptSession
 from prompt_toolkit.shortcuts import CompleteStyle
 from prompt_toolkit import HTML
-from polymorph.utils import capture, get_arpspoofer, set_ip_forwarding, readtemplate, readpcap
+from polymorph.utils import capture, readtemplate, readpcap
 from polymorph.UI.tlistinterface import TListInterface
 from polymorph.UI.templateinterface import TemplateInterface
 from collections import OrderedDict

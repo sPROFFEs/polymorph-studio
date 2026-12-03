@@ -35,32 +35,23 @@ class Converter(object):
     def raw2bin(self, fraw, mask, fsize, order='big'):
         """Convert a set of bytes to Ftype.FT_BIN format.
         """
-        num_bin = format(int.from_bytes(fraw, byteorder=order),
-                         "0" + str(8*fsize) + "b")
-        mask_bin = format(mask, "0" + str(8*fsize) + "b")
-        trail_zeros = len(mask_bin) - len(mask_bin.rstrip('0'))
-        return (int(num_bin, 2) & int(mask_bin, 2)) >> trail_zeros
+        if not 0 < mask < 1 << (8 * fsize):
+            raise ValueError("Mask is outside the field")
+        shift = (mask & -mask).bit_length() - 1
+        return (int.from_bytes(fraw, order) & mask) >> shift
 
     def raw2maskbin(self, fraw, prev_mask, fsize, order='big'):
-        """Converts a set of bytes to Ftype.FT_BIN format for a field
-        whose mask is defined by the previous field."""
-        prev_mask_bin = format(prev_mask, "0" + str(8*fsize) + "b")
-        inv_mask = int("1"*(8*fsize), 2)
-        new_mask = int(prev_mask_bin, 2) ^ inv_mask
+        new_mask = ((1 << (8 * fsize)) - 1) ^ prev_mask
         return (self.raw2bin(fraw, new_mask, fsize, order), new_mask)
 
     def bin2raw(self, field, fraw, mask, fsize, order='big'):
-        """Convert Ftype.FT_BIN to a set of bytes.
-        """
-        mask_bin = format(mask, "0" + str(8*fsize) + "b")
-        trail_zeros = len(mask_bin) - len(mask_bin.rstrip('0'))
-        field_bin_inv = format(field << trail_zeros, "0" + str(8*fsize) + "b")
-        ones = [i for i, item in enumerate(list(mask_bin)) if item == '1']
-        old_val = format(int.from_bytes(fraw, byteorder=order),
-                         "0" + str(8*fsize) + "b")
-        new_val = int(
-            old_val[:ones[0]] + field_bin_inv[ones[0]:ones[-1]] + old_val[ones[-1]:], 2)
-        return new_val.to_bytes(fsize, byteorder=order)
+        if not 0 < mask < 1 << (8 * fsize):
+            raise ValueError("Mask is outside the field")
+        shift = (mask & -mask).bit_length() - 1
+        if field < 0 or (field << shift) & ~mask:
+            raise ValueError("Value does not fit the mask")
+        old = int.from_bytes(fraw, order)
+        return ((old & ~mask) | (field << shift)).to_bytes(fsize, order)
 
     def raw2hex(self, fraw):
         """Converts a set of bytes to Ftype.FT_HEX format."""

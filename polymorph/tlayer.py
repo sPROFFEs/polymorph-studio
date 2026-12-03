@@ -5,7 +5,10 @@
 from collections import OrderedDict
 from polymorph.tfield import TField
 from termcolor import colored
-from construct import *
+from construct import Bytes, BytesInteger, Pointer, Struct
+from polymorph.core.expressions import integer_expression
+from polymorph.core.frames import MAX_FRAME
+from polymorph.ftype import Ftype
 from texttable import Texttable
 from polymorph.converter import Converter
 
@@ -36,16 +39,6 @@ class TLayer(object):
         self._lslice = lslice
         self._structs = OrderedDict()
         self._saved_structs = OrderedDict()
-        # This constants will help constructing the structs
-        self._nums = {'1': {'Ftype.FT_INT_BE': Int8ub,
-                            'Ftype.FT_INT_LE': Int8ul},
-                      '2': {'Ftype.FT_INT_BE': Int16ub,
-                            'Ftype.FT_INT_LE': Int16ul},
-                      '3': {'Ftype.FT_INT_BE': Int24ub,
-                            'Ftype.FT_INT_LE': Int24ul},
-                      '4': {'Ftype.FT_INT_BE': Int32ub,
-                            'Ftype.FT_INT_LE': Int32ul}}
-
     def __repr__(self):
         return "<tlayer.TLayer(%s): %s>" % (
             self._name, " ".join([f.name for f in self._fields.values()]))
@@ -107,15 +100,10 @@ class TLayer(object):
             'this.field_len - this.field2_len - 2'
 
         """
-        # This is used for saving the structs in the template
-        self._saved_structs[fname] = {"fdeps": fdeps,
-                                      "sb": start_byte,
-                                      "exp": expression}
-        # We obtain the dependent fields from the field name
         dep_fields = [self.getfield(f) for f in fdeps]
         main_field = self.getfield(fname)
-        # Construction of the structure
         st = self.create_struct(main_field, dep_fields, start_byte, expression)
+        self._saved_structs[fname] = {"fdeps": list(fdeps), "sb": start_byte, "exp": expression}
         self._structs[fname] = st
 
     def test_struct(self, fname):
@@ -144,6 +132,7 @@ class TLayer(object):
         """
         if tfieldname in self._structs:
             del self._structs[tfieldname]
+            del self._saved_structs[tfieldname]
 
     def get_struct(self, tfieldname):
         """Returns the `Struct` for a particula `TField`.
@@ -250,29 +239,30 @@ class TLayer(object):
              return the exact value of the field.
 
         """
-        # We sort the dependent fields by position in the packet bytes
-        ordered_list = sorted(fdeps, key=lambda f: f.slice.start)
-        # Building the Struct dependencies
-        st = Struct()
-        stop_byte = 0
-        for field in ordered_list:
-            st_byte = field.slice.start - stop_byte
-            stop_byte = field.slice.stop
-            # Adding padding to the Struct
-            fname = field.name.replace(".", "_") + "pad"
-            st += fname / Bytes(st_byte)
-            # Adding the field
-            st += field.name.replace(".", "_") / \
-                self._nums[str(field.size)][str(field.type)]
-        # Building the struct main field
-        # Adding paddig to the struct
-        fname = tfield.name.replace(".", "_") + "pad"
-        st += fname.replace(".", "_") / Bytes(
-            eval(start_byte.replace(".", "_").replace("this_", "this.")) - stop_byte)
-        # Adding the field
-        st += tfield.name / \
-            Bytes(eval(expression.replace(".", "_").replace("this_", "this.")))
-        return st
+        fields = {}
+        for dep in fdeps:
+            if dep is None or dep is tfield:
+                raise ValueError("Unknown or recursive structure dependency")
+            key = dep.name.replace(".", "_")
+            if (not key.isidentifier() or key.startswith("_") or key in fields or
+                    dep.type not in (Ftype.FT_INT_BE, Ftype.FT_INT_LE) or not 1 <= dep.size <= 8):
+                raise ValueError("Structure dependencies must be unique integer fields")
+            fields[key] = Pointer(dep.slice.start, BytesInteger(
+                dep.size, swapped=dep.type == Ftype.FT_INT_LE))
+        start = integer_expression(start_byte, set(fields))
+        length = integer_expression(expression, set(fields))
+
+        def bounded(calculate, context):
+            result = calculate(context)
+            if not 0 <= result <= MAX_FRAME:
+                raise ValueError("Structure offset or length is out of bounds")
+            return result
+
+        from construct import Computed
+        return Struct(*(key / subcon for key, subcon in fields.items()),
+                      "_field_offset" / Computed(lambda ctx: bounded(start, ctx)),
+                      tfield.name / Pointer(lambda ctx: ctx._field_offset,
+                                            Bytes(lambda ctx: bounded(length, ctx))))
 
     def addfield(self, field):
         """Adds a `TField` to the actual `TLayer`.

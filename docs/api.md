@@ -1,0 +1,72 @@
+# Core API
+
+The core, capture readers and headless CLI can be used without Qt. The desktop's PySide6 dependency and the classic console dependencies are optional installation extras.
+
+## Capture and edit
+
+    from pathlib import Path
+    from polymorph.backends.capture import read_capture, export_capture
+    from polymorph.core.decode import decode
+    from polymorph.core.editing import WorkingCopy
+    from polymorph.core.frames import Span
+    from polymorph.core.validation import validate, with_data
+
+    reader = read_capture(Path("sample.pcapng"))
+    frame = next(reader)
+    reader.close()
+    info = decode(frame)
+    copy = WorkingCopy(frame.data)
+    if info.payload and info.payload.size:
+        copy.replace(Span(info.payload.start, 1), b"X")
+    updated = with_data(frame, copy.data)
+    fixed_bytes, checks = validate(updated, fix=True)
+    export_capture(Path("sample-copy.pcapng"), [with_data(updated, fixed_bytes)])
+
+Frame.data is immutable. Span.start is zero-based and Span.end is exclusive. A missing span means the field lacks a verified physical mapping. Capture timestamps use nanoseconds relative to the Unix epoch. A Simple Packet Block may have no timestamp. A captured length can be smaller than the original wire length. Checksum results report valid, invalid or unavailable. Cryptographic integrity is outside this API.
+
+## Protocol definitions
+
+ProtocolTemplate.from_json(source) validates a version 1 document. Its apply(data) method resolves the field spans and values for a particular buffer. An expression may reference earlier uint fields and use signed constants, parentheses, addition, subtraction, multiplication, integer division and remainder. Fields accept uint, bytes, hex, text, ipv4, ipv6 and mac. The endian property is big or little. Numeric masks can use decimal or a hex string. Enum keys are decimal integers.
+
+    {
+      "version": 1,
+      "name": "Length-prefixed sample",
+      "layers": [
+        {
+          "name": "Sample",
+          "fields": [
+            {"name": "length", "type": "uint", "offset": 0, "size": 2, "endian": "little"},
+            {"name": "body", "type": "bytes", "offset": 2, "size": "length"}
+          ]
+        }
+      ]
+    }
+
+The import_classic(source) function converts contiguous slices and supported dependencies from classic JSON. It skips legacy functions and renders unsupported classic representations as bytes. Dynamic layouts must refer to valid numeric fields and fit each sample.
+
+## Classification rules
+
+compile_rules(source) returns rules in descending priority order. A rule predicate accepts typed values built by field_values(frame.data, decode(frame).fields). Nested all and any groups combine conditions. Integers support eq, ne, gt, ge, lt and le. Text supports eq, ne and contains. The exists operator works with any field. Results are offline matches.
+
+    {
+      "version": 1,
+      "rules": [
+        {
+          "name": "Tagged service traffic",
+          "priority": 10,
+          "enabled": true,
+          "match": {
+            "all": [
+              {"field": "vlan.id", "op": "eq", "value": 25},
+              {"field": "udp.dstport", "op": "eq", "value": 8000}
+            ]
+          }
+        }
+      ]
+    }
+
+## Sessions and Python samples
+
+save_session(path, entries, metadata) atomically replaces a version 2 SQLite file. Entries combine the original frame and an optional working copy, annotation flags, comment and bounded edit log. load_session(path) opens the database read-only. Version 1 entries load with an empty edit history. Saving produces version 2.
+
+A Python sample source defines analyze(packet), where packet is immutable bytes. Return a value for the console or print to the console. run_source(source, data) runs the source explicitly, with a five-second timeout and a size limit for recorded output. Source uses the running account's rights. Source stays inert in imported projects.

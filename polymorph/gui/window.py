@@ -1,0 +1,1705 @@
+"""Qt desktop workspace for inspection, editing and passive capture."""
+
+import csv
+import json
+import logging
+import queue
+from collections import Counter, OrderedDict
+from dataclasses import replace
+from itertools import groupby
+from pathlib import Path
+from threading import Thread
+
+from PySide6.QtCore import QByteArray, QSettings, QSortFilterProxyModel, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtNetwork import QNetworkInterface
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QCompleter,
+    QDialog,
+    QDialogButtonBox,
+    QDockWidget,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QStyle,
+    QTableView,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from polymorph.backends.capture import export_capture
+from polymorph.backends.wireshark import (
+    PassiveCapture,
+    display_matches,
+    dissect,
+    executable,
+    field_catalog,
+    interfaces,
+)
+from polymorph.core.analysis import conversations, inspect_payload, tcp_stream
+from polymorph.core.decode import decode
+from polymorph.core.diagnostics import diagnostics
+from polymorph.core.editing import WorkingCopy
+from polymorph.core.frames import Field, Span
+from polymorph.core.functions import run_source
+from polymorph.core.rules import compile_rules, field_values
+from polymorph.core.sessions import save_session
+from polymorph.core.storage import (
+    MAX_FRAMES,
+    MAX_SPOOL_MEMORY_BYTES,
+    MAX_WORKING_BYTES,
+    MAX_WORKSPACE_BYTES,
+    MIB,
+    FrameStore,
+    WorkspaceLimitError,
+    WorkspaceLimits,
+)
+from polymorph.core.templates import ProtocolTemplate, fields_in, from_fields
+from polymorph.core.validation import validate, with_data
+from polymorph.gui.help import HelpCenter
+from polymorph.gui.icons import toolbar_icon
+from polymorph.gui.inspectors import BytesPanel, FieldEditor, PacketTree, compact_table
+from polymorph.gui.models import HEADERS, SORT, PacketModel
+from polymorph.gui.tools import DefinitionPanel, PythonPanel, TextViews
+from polymorph.gui.workspace import Workspace, capture_row, read_workspace
+
+LOG = logging.getLogger(__name__)
+AREA = Qt.DockWidgetArea
+CAPTURE_TYPES = "Capture files (*.pcap *.pcapng *.cap);;All files (*)"
+PROJECT_TYPES = "Polymorph sessions (*.polymorph);;All files (*)"
+
+
+class PacketFilter(QSortFilterProxyModel):
+    def __init__(self):
+        super().__init__()
+        self.matches = None
+        self.hide_ignored = False
+        self.setSortRole(SORT)
+
+    def filterAcceptsRow(self, row, parent):
+        entry = self.sourceModel().rows[row].entry
+        return (not self.hide_ignored or not entry.flags & 4) and (
+            self.matches is None or entry.frame.number in self.matches
+        )
+
+
+class Window(QMainWindow):
+    completed = Signal(str, object, object, object)
+
+    def __init__(self, settings=None):
+        super().__init__()
+        self.settings = settings if settings is not None else QSettings()
+        self.setWindowTitle("Polymorph Studio")
+        self.setDockNestingEnabled(True)
+        self.resize(1440, 900)
+        self.project_path = None
+        self.workspace_limits = self.preferences_limits()
+        self.capture = None
+        self.capture_setup = None
+        self.capture_queue = queue.Queue(256)
+        self.paused_rows = []
+        self.pending_jobs = set()
+        self.changed_count = 0
+        self.saved_count = 0
+        self.autosaved_count = 0
+        self.working = WorkingCopy(b"")
+        self.copies = OrderedDict()
+        self.original_size = 0
+        self.working_size = 0
+        self.toolbar_icons = []
+        self.current = None
+        self.requested_frame = None
+        self.selected_frame = None
+        self.active_field = None
+        self.current_fields = ()
+        self.syncing = False
+        self.tshark = executable("tshark") is not None
+        self.dumpcap = executable("dumpcap") is not None
+        self.completed.connect(self.finish, Qt.ConnectionType.QueuedConnection)
+        self.model = PacketModel()
+        self.proxy = PacketFilter()
+        self.proxy.setSourceModel(self.model)
+        self.packets = QTableView()
+        self.packets.setAccessibleName(self.tr("Captured frames"))
+        self.packets.setModel(self.proxy)
+        compact_table(self.packets, 24)
+        self.packets.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.packets.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.packets.setSortingEnabled(True)
+        self.packets.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        self.packets.selectionModel().currentRowChanged.connect(self.packet_changed)
+        self.packets.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.packets.customContextMenuRequested.connect(self.packet_menu)
+        header = self.packets.horizontalHeader()
+        header.setSectionsMovable(True)
+        for column, width in enumerate((96, 176, 176, 176, 105, 78)):
+            self.packets.setColumnWidth(column, width)
+        header.setStretchLastSection(True)
+        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        header.customContextMenuRequested.connect(self.columns_menu)
+        self.configure_workspace()
+        self.configure_docks()
+        self.configure_actions()
+        self.stats = QLabel()
+        self.stats.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.statusBar().addPermanentWidget(self.stats)
+        self.statusBar().showMessage(self.tr("Ready. Open a capture or select a live interface."))
+        self.capture_timer = QTimer(self)
+        self.capture_timer.timeout.connect(self.drain_capture)
+        self.capture_timer.start(70)
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.timeout.connect(self.autosave)
+        self.configure_autosave()
+        for key, restore in (
+            ("layout/geometry", self.restoreGeometry),
+            ("layout/docks", self.restoreState),
+            ("layout/columns", header.restoreState),
+        ):
+            value = self.settings.value(key)
+            if isinstance(value, QByteArray):
+                restore(value)
+        self.refresh_actions()
+        self.update_status()
+        if self.tshark:
+            self.work("catalog", field_catalog, self.install_catalog, quiet=True)
+
+    def configure_workspace(self):
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(6, 5, 6, 2)
+        layout.setSpacing(5)
+        bar = QHBoxLayout()
+        bar.setSpacing(5)
+        self.filter_type = QComboBox()
+        for label, key in (
+            (self.tr("Text search"), "text"),
+            (self.tr("Hex search"), "hex"),
+            (self.tr("Field search"), "field"),
+            (self.tr("TShark display filter"), "display"),
+        ):
+            self.filter_type.addItem(label, key)
+        if not self.tshark:
+            self.filter_type.model().item(3).setEnabled(False)
+            self.filter_type.model().item(3).setToolTip(self.tr("TShark is required"))
+        self.filter_type.currentIndexChanged.connect(self.update_filter_context)
+        self.filter_type.setToolTip(self.tr("Search locally or apply a TShark display expression"))
+        self.filter_entry = QComboBox()
+        self.filter_entry.setEditable(True)
+        self.filter_entry.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.filter_entry.lineEdit().setClearButtonEnabled(True)
+        self.filter_entry.lineEdit().setAccessibleName(self.tr("Search expression"))
+        self.filter_entry.lineEdit().returnPressed.connect(self.apply_filter)
+        self.filter_apply = QPushButton(self.tr("Apply"))
+        self.filter_apply.clicked.connect(self.apply_filter)
+        self.filter_apply.setToolTip(self.tr("Validate and apply the current expression"))
+        reset = QPushButton(self.tr("Clear"))
+        reset.clicked.connect(self.clear_filter)
+        reset.setToolTip(self.tr("Show all frames"))
+        bar.addWidget(self.filter_type)
+        bar.addWidget(self.filter_entry, 1)
+        bar.addWidget(self.filter_apply)
+        bar.addWidget(reset)
+        layout.addLayout(bar)
+        layout.addWidget(self.packets)
+        self.setCentralWidget(central)
+        self.catalog = ()
+        self.filter_revision = 0
+        self.update_filter_context()
+
+    def install_catalog(self, names):
+        self.catalog = names
+        self.update_filter_context()
+
+    def update_filter_context(self):
+        key = self.filter_type.currentData()
+        placeholders = {
+            "text": self.tr("Search addresses, summaries and packet text"),
+            "hex": self.tr("Example: 48 65 6c 6c 6f"),
+            "field": self.tr("Example: ip.src=192.0.2.10 or tcp.dstport"),
+            "display": self.tr("Example: tcp.port == 443"),
+        }
+        self.filter_entry.lineEdit().setPlaceholderText(placeholders[key])
+        existing = self.settings.value(f"filters/{key}", [], list)
+        self.filter_entry.blockSignals(True)
+        self.filter_entry.clear()
+        self.filter_entry.addItems(existing)
+        self.filter_entry.setEditText("")
+        self.filter_entry.blockSignals(False)
+        choices = self.catalog if key == "display" else ()
+        completer = QCompleter(list(choices), self.filter_entry)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.filter_entry.setCompleter(completer)
+
+    def setup_dock(self, name, key, widget, area):
+        dock = QDockWidget(name, self)
+        dock.setObjectName(key)
+        dock.setWidget(widget)
+        self.addDockWidget(area, dock)
+        self.docks.append(dock)
+        return dock
+
+    def configure_docks(self):
+        self.docks = []
+        self.tree = PacketTree()
+        self.tree.field_selected.connect(self.field_changed)
+        self.tree.help_requested.connect(self.show_help)
+        self.bytes = BytesPanel()
+        self.bytes.byte_selected.connect(self.byte_changed)
+        self.bytes.edited.connect(self.edited)
+        inspector = self.setup_dock(
+            self.tr("Packet Inspector"), "inspector", self.tree, AREA.BottomDockWidgetArea
+        )
+        hex_dock = self.setup_dock(
+            self.tr("Hex Editor"), "hex", self.bytes, AREA.BottomDockWidgetArea
+        )
+        self.splitDockWidget(inspector, hex_dock, Qt.Orientation.Horizontal)
+        self.resizeDocks([inspector, hex_dock], [680, 720], Qt.Orientation.Horizontal)
+        self.resizeDocks([inspector, hex_dock], [350, 350], Qt.Orientation.Vertical)
+        self.field_editor = FieldEditor()
+        self.field_editor.edited.connect(self.edited)
+        self.payload = TextViews()
+        self.analysis = TextViews()
+        self.protocol = DefinitionPanel("protocol")
+        self.protocol.run_requested.connect(self.test_template)
+        self.protocol.changed.connect(self.mark_dirty)
+        self.rules = DefinitionPanel("rules")
+        self.rules.run_requested.connect(self.simulate)
+        self.rules.changed.connect(self.mark_dirty)
+        self.python = PythonPanel()
+        self.python.requested.connect(self.run_python)
+        self.python.changed.connect(self.mark_dirty)
+        self.panels = {}
+        for title, key, panel in (
+            (self.tr("Packet Editor"), "fields", self.field_editor),
+            (self.tr("Payload Inspector"), "payload", self.payload),
+            (self.tr("Analysis Results"), "analysis", self.analysis),
+            (self.tr("Protocol Builder"), "protocol", self.protocol),
+            (self.tr("Rule Builder"), "rules", self.rules),
+            (self.tr("Python Functions"), "python", self.python),
+        ):
+            dock = self.setup_dock(title, key, panel, AREA.RightDockWidgetArea)
+            if self.panels:
+                self.tabifyDockWidget(next(iter(self.panels.values())), dock)
+            self.panels[key] = dock
+            dock.hide()
+
+    def configure_actions(self):
+        menus = {
+            key: self.menuBar().addMenu(label)
+            for key, label in (
+                ("file", self.tr("&File")),
+                ("edit", self.tr("&Edit")),
+                ("view", self.tr("&View")),
+                ("capture", self.tr("&Capture")),
+                ("analyze", self.tr("&Analyze")),
+                ("intercept", self.tr("&Intercept")),
+                ("tools", self.tr("&Tools")),
+                ("window", self.tr("&Window")),
+                ("help", self.tr("&Help")),
+            )
+        }
+        bar = QToolBar(self.tr("Capture toolbar"))
+        bar.setObjectName("captureToolbar")
+        bar.setMovable(True)
+        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.addToolBar(bar)
+
+        def action(menu, label, slot, shortcut=None, icon=None, toolbar=False):
+            result = QAction(label, self)
+            result.setToolTip(label.replace("&", "").rstrip("…"))
+            result.triggered.connect(slot)
+            if shortcut:
+                result.setShortcut(shortcut)
+            if icon:
+                self.toolbar_icons.append((result, icon))
+            menus[menu].addAction(result)
+            if toolbar:
+                bar.addAction(result)
+            return result
+
+        standard = QStyle.StandardPixmap
+        self.open_action = action(
+            "file",
+            self.tr("&Open Capture…"),
+            self.open_capture,
+            QKeySequence.StandardKey.Open,
+            standard.SP_DialogOpenButton,
+            True,
+        )
+        action("file", self.tr("Open Session…"), self.open_session, "Ctrl+Shift+O")
+        self.export_action = action(
+            "file",
+            self.tr("&Export Capture…"),
+            self.export_original,
+            "Ctrl+E",
+            standard.SP_DialogSaveButton,
+            True,
+        )
+        self.export_working_action = action(
+            "file", self.tr("Export Working Copies…"), self.export_working
+        )
+        self.save_action = action(
+            "file", self.tr("&Save Session"), self.save, QKeySequence.StandardKey.Save
+        )
+        action("file", self.tr("Save Session As…"), lambda: self.save(as_new=True), "Ctrl+Shift+S")
+        self.recovery_action = action("file", self.tr("Open Recovery Session"), self.open_recovery)
+        menus["file"].addSeparator()
+        action("file", self.tr("E&xit"), self.close, QKeySequence.StandardKey.Quit)
+        self.undo_action = action(
+            "edit", self.tr("&Undo Packet Edit"), self.undo, QKeySequence.StandardKey.Undo
+        )
+        self.redo_action = action(
+            "edit", self.tr("&Redo Packet Edit"), self.redo, QKeySequence.StandardKey.Redo
+        )
+        self.restore_action = action("edit", self.tr("Restore Original Packet"), self.restore)
+        self.find_action = action(
+            "edit",
+            self.tr("&Find Packets"),
+            self.focus_filter,
+            QKeySequence.StandardKey.Find,
+            standard.SP_FileDialogContentsView,
+            True,
+        )
+        action(
+            "view",
+            self.tr("Apply Filter"),
+            self.apply_filter,
+            "Ctrl+Return",
+            standard.SP_DialogApplyButton,
+            True,
+        )
+        action("view", self.tr("Clear Filter"), self.clear_filter, "Ctrl+Shift+F")
+        self.ignored_action = action("view", self.tr("Hide Ignored Packets"), self.toggle_ignored)
+        self.ignored_action.setCheckable(True)
+        self.interface_action = action(
+            "capture",
+            self.tr("&Interfaces…"),
+            self.configure_capture,
+            "Ctrl+I",
+            standard.SP_DriveNetIcon,
+            True,
+        )
+        self.start_action = action(
+            "capture", self.tr("&Start"), self.start_capture, "Ctrl+K", standard.SP_MediaPlay, True
+        )
+        self.stop_action = action(
+            "capture",
+            self.tr("S&top"),
+            self.stop_capture,
+            "Ctrl+Shift+K",
+            standard.SP_MediaStop,
+            True,
+        )
+        self.restart_action = action(
+            "capture",
+            self.tr("&Restart"),
+            self.restart_capture,
+            None,
+            standard.SP_BrowserReload,
+            True,
+        )
+        self.pause_action = action("capture", self.tr("&Pause Updates"), self.toggle_pause)
+        self.pause_action.setCheckable(True)
+        self.full_action = action(
+            "analyze", self.tr("Dissect Selected Frame with TShark"), self.full_details
+        )
+        self.payload_action = action("analyze", self.tr("Inspect Payload"), self.show_payload)
+        self.diff_action = action(
+            "analyze", self.tr("Compare Original and Working Copy"), self.compare
+        )
+        self.stream_action = action("analyze", self.tr("Follow TCP Direction…"), self.follow_tcp)
+        self.flow_action = action("analyze", self.tr("Endpoints and Conversations"), self.flows)
+        action("analyze", self.tr("Export Conversation Statistics…"), self.save_flows)
+        self.validation_action = action(
+            "analyze", self.tr("Validate Structure and Checksums"), lambda: self.checksums(False)
+        )
+        self.repair_action = action(
+            "analyze", self.tr("Recalculate Supported Checksums"), lambda: self.checksums(True)
+        )
+        self.template_action = action(
+            "analyze", self.tr("Generate Protocol Template"), self.generate_template
+        )
+        bar.addSeparator()
+        action(
+            "intercept",
+            self.tr("Interception Status"),
+            self.interception,
+            None,
+            standard.SP_MessageBoxInformation,
+            True,
+        )
+        action(
+            "tools",
+            self.tr("&Preferences…"),
+            self.preferences,
+            "Ctrl+,",
+            standard.SP_FileDialogDetailedView,
+            True,
+        )
+        action("tools", self.tr("Diagnostics…"), self.show_diagnostics)
+        for dock in self.docks:
+            menus["window"].addAction(dock.toggleViewAction())
+        action("help", self.tr("Help Center"), self.context_help, "F1")
+        action("help", self.tr("Diagnostics…"), self.show_diagnostics)
+        self.refresh_icons()
+
+    def refresh_icons(self):
+        for action, symbol in self.toolbar_icons:
+            action.setIcon(toolbar_icon(symbol, self.devicePixelRatioF(), self.palette()))
+
+    def work(self, key, fn, callback, quiet=False):
+        if key in self.pending_jobs:
+            return False
+        self.pending_jobs.add(key)
+
+        def run():
+            try:
+                result = fn()
+            except Exception as error:
+                LOG.info("%s: %s", key, error)
+                self.completed.emit(
+                    key, None, None if quiet else str(error), callback if quiet else None
+                )
+            else:
+                self.completed.emit(key, result, None, callback)
+
+        Thread(target=run, daemon=True, name=f"polymorph-{key}").start()
+        self.refresh_actions()
+        return True
+
+    def finish(self, key, result, error, callback):
+        self.pending_jobs.discard(key)
+        if key == "capture":
+            self.capture = None
+            self.pause_action.setChecked(False)
+            self.drain_capture()
+        if error is not None:
+            self.report_error(error)
+        elif callback is not None and result is not None:
+            callback(result)
+        if key == "selection":
+            self.load_selection()
+        self.refresh_actions()
+        self.update_status()
+
+    def report_error(self, message):
+        self.statusBar().showMessage(message, 10000)
+        QMessageBox.warning(self, self.tr("Polymorph Studio"), message)
+
+    def mark_dirty(self):
+        self.changed_count += 1
+        self.refresh_actions()
+
+    def refresh_actions(self):
+        if not hasattr(self, "open_action") or not hasattr(self, "stop_action"):
+            return
+        busy = bool({"load", "capture-config", "save"} & self.pending_jobs)
+        active = self.capture is not None
+        selected = self.selected_frame is not None
+        can_edit = not active and self.workspace_limits.working_bytes > 0
+        self.bytes.set_editable(can_edit)
+        self.field_editor.set_editable(can_edit)
+        count = bool(self.model.rows)
+        self.open_action.setEnabled(not busy and not active)
+        self.interface_action.setEnabled(self.dumpcap and not busy and not active)
+        self.start_action.setEnabled(self.dumpcap and not busy and not active)
+        self.restart_action.setEnabled(self.dumpcap and self.capture_setup is not None and not busy)
+        self.stop_action.setEnabled(active)
+        self.pause_action.setEnabled(active)
+        if not self.dumpcap:
+            for action in (self.start_action, self.interface_action, self.restart_action):
+                action.setToolTip(self.tr("Install Wireshark dumpcap to enable passive capture"))
+        self.export_action.setEnabled(count and "export" not in self.pending_jobs)
+        self.export_working_action.setEnabled(
+            count and bool(self.working_size) and "export" not in self.pending_jobs
+        )
+        self.save_action.setEnabled(
+            (count or self.changed_count != self.saved_count)
+            and not {"load", "save"} & self.pending_jobs
+        )
+        self.recovery_action.setEnabled(self.recovery_path().is_file() and not busy and not active)
+        self.full_action.setEnabled(selected and self.tshark and "tshark" not in self.pending_jobs)
+        if not self.tshark:
+            self.full_action.setToolTip(self.tr("Install TShark for extended protocol dissection"))
+        self.filter_apply.setEnabled(count and "filter" not in self.pending_jobs)
+        for action in (
+            self.payload_action,
+            self.validation_action,
+            self.template_action,
+        ):
+            action.setEnabled(selected)
+        self.flow_action.setEnabled(count and "flows" not in self.pending_jobs)
+        self.stream_action.setEnabled(
+            count and bool(getattr(self, "last_flows", ())) and "stream" not in self.pending_jobs
+        )
+        self.diff_action.setEnabled(selected)
+        self.repair_action.setEnabled(selected and can_edit)
+        self.undo_action.setEnabled(can_edit and bool(self.working.undo_stack))
+        self.redo_action.setEnabled(can_edit and bool(self.working.redo_stack))
+        self.restore_action.setEnabled(can_edit and self.working.original != self.working.data)
+
+    def update_status(self):
+        self.stats.setText(
+            self.tr("%1 shown / %2 frames · %3")
+            .replace("%1", str(self.proxy.rowCount()))
+            .replace("%2", str(len(self.model.rows)))
+            .replace("%3", self.tr("Passive capture") if self.capture else self.tr("Offline"))
+        )
+
+    def discard_ok(self):
+        if self.changed_count == self.saved_count:
+            return True
+        return (
+            QMessageBox.question(
+                self,
+                self.tr("Unsaved session changes"),
+                self.tr("Continue without saving the current session?"),
+                QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            == QMessageBox.StandardButton.Discard
+        )
+
+    def preferences_limits(self):
+        defaults = WorkspaceLimits()
+        return WorkspaceLimits(
+            frames=max(
+                1, min(MAX_FRAMES, self.settings.value("limits/frames", defaults.frames, int))
+            ),
+            total_bytes=MIB
+            * max(
+                1,
+                min(
+                    MAX_WORKSPACE_BYTES // MIB,
+                    self.settings.value("limits/storage_mib", defaults.total_bytes // MIB, int),
+                ),
+            ),
+            working_bytes=MIB
+            * max(
+                0,
+                min(
+                    MAX_WORKING_BYTES // MIB,
+                    self.settings.value("limits/working_mib", defaults.working_bytes // MIB, int),
+                ),
+            ),
+            spool_memory_bytes=MIB
+            * max(
+                0,
+                min(
+                    MAX_SPOOL_MEMORY_BYTES // MIB,
+                    self.settings.value(
+                        "limits/buffer_mib", defaults.spool_memory_bytes // MIB, int
+                    ),
+                ),
+            ),
+        )
+
+    def open_path(self, path: Path, session=False):
+        self.statusBar().showMessage(self.tr("Reading %1…").replace("%1", path.name))
+        limits = self.preferences_limits()
+        return self.work("load", lambda: read_workspace(path, session, limits), self.install_rows)
+
+    def open_capture(self):
+        path, _ = QFileDialog.getOpenFileName(self, self.tr("Open Capture"), filter=CAPTURE_TYPES)
+        if path and self.discard_ok():
+            self.open_path(Path(path))
+
+    def open_session(self):
+        if self.capture or {"load", "save"} & self.pending_jobs:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, self.tr("Open Session"), filter=PROJECT_TYPES)
+        if path and self.discard_ok():
+            self.open_path(Path(path), True)
+
+    def open_recovery(self):
+        if self.recovery_path().is_file() and self.discard_ok():
+            self.open_path(self.recovery_path(), True)
+
+    def install_rows(self, workspace: Workspace):
+        rows, metadata, path = workspace.rows, workspace.metadata, workspace.path
+        self.workspace_limits = workspace.limits
+        self.current = None
+        self.copies.clear()
+        self.last_flows = ()
+        self.original_size = sum(row.entry.frame.captured_length for row in rows)
+        self.working_size = sum(len(row.entry.working or b"") for row in rows)
+        self.analysis.set_views({})
+        self.clear_filter()
+        self.model.set_rows(rows)
+        self.project_path = None if path == self.recovery_path() else path
+        self.python.set_sources(metadata.get("functions", {}))
+        for key, panel in (("templates", self.protocol), ("rules", self.rules)):
+            panel.source.setPlainText(metadata.get(key, "") or json.dumps(panel.initial, indent=2))
+            panel.refresh()
+        for key, restore in (
+            ("layout", self.restoreState),
+            ("columns", self.packets.horizontalHeader().restoreState),
+        ):
+            value = metadata.get(key)
+            if isinstance(value, str) and len(value) < 131072:
+                try:
+                    restore(QByteArray(bytes.fromhex(value)))
+                except ValueError:
+                    pass
+        view = metadata.get("view", {})
+        if not isinstance(view, dict):
+            view = {}
+        kind = view.get("filter_type", "text")
+        if not isinstance(kind, str) or (kind == "display" and not self.tshark):
+            kind = "text"
+        self.filter_type.setCurrentIndex(max(0, self.filter_type.findData(kind)))
+        expression = view.get("expression")
+        if isinstance(expression, str):
+            self.filter_entry.setEditText(expression[:4096])
+        numbers = view.get("matches")
+        if isinstance(numbers, list):
+            self.proxy.matches = {number for number in numbers[:MAX_FRAMES] if type(number) is int}
+        ignored = view.get("hide_ignored") is True
+        self.ignored_action.setChecked(ignored)
+        self.toggle_ignored(ignored)
+        results = metadata.get("analysis")
+        if isinstance(results, dict):
+            self.analysis.set_views(
+                {
+                    key: value[:100_000]
+                    for key, value in list(results.items())[:8]
+                    if isinstance(key, str) and isinstance(value, str)
+                }
+            )
+        self.changed_count = 0
+        self.saved_count = 0
+        self.autosaved_count = 0
+        self.setWindowTitle(
+            f"{self.project_path.name} — Polymorph Studio"
+            if self.project_path
+            else "Polymorph Studio"
+        )
+        self.packet_changed(self.proxy.index(0, 0), self.proxy.index(-1, -1))
+        if self.proxy.rowCount():
+            self.packets.setCurrentIndex(self.proxy.index(0, 0))
+        self.statusBar().showMessage(
+            self.tr("Loaded %1 frames").replace("%1", str(len(rows))), 5000
+        )
+
+    def export_original(self):
+        self.export(False)
+
+    def export_working(self):
+        self.export(True)
+
+    def export(self, working):
+        path, _ = QFileDialog.getSaveFileName(
+            self, self.tr("Export Capture"), "capture.pcapng", CAPTURE_TYPES
+        )
+        if path:
+            if not Path(path).suffix:
+                path += ".pcapng"
+            entries = tuple(row.entry for row in self.model.rows)
+            frames = (
+                with_data(entry.frame.load(), entry.working)
+                if working and entry.working is not None
+                else entry.frame.load()
+                for entry in entries
+            )
+            self.work(
+                "export",
+                lambda: (export_capture(Path(path), frames), path)[1],
+                lambda name: self.statusBar().showMessage(
+                    self.tr("Exported %1").replace("%1", name), 5000
+                ),
+            )
+
+    def capture_configuration(self, devices, start):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.tr("Passive Capture Interfaces"))
+        form = QFormLayout(dialog)
+        listing = QListWidget()
+        listing.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        listing.setAccessibleName(self.tr("Network interfaces"))
+        qt_devices = QNetworkInterface.allInterfaces()
+        for device in devices:
+            interface = next(
+                (
+                    item
+                    for item in qt_devices
+                    if item.name().casefold() == device.name.casefold()
+                    or item.name().strip("{}").casefold() in device.name.casefold()
+                ),
+                None,
+            )
+            line = device.name
+            if device.description:
+                line += " — " + device.description
+            if interface is not None:
+                up = bool(interface.flags() & QNetworkInterface.InterfaceFlag.IsUp)
+                addresses = ", ".join(item.ip().toString() for item in interface.addressEntries())
+                line += f" · {self.tr('Up') if up else self.tr('Down')}"
+                if addresses:
+                    line += " · " + addresses
+            item = QListWidgetItem(line)
+            item.setData(Qt.ItemDataRole.UserRole, device.name)
+            listing.addItem(item)
+            if self.capture_setup and device.name in self.capture_setup[0]:
+                item.setSelected(True)
+        form.addRow(listing)
+        bpf = QLineEdit(self.capture_setup[1] if self.capture_setup else "")
+        bpf.setPlaceholderText("tcp port 443")
+        bpf.setToolTip(self.tr("BPF is compiled by dumpcap when opening the selected interfaces"))
+        form.addRow(self.tr("Capture filter (BPF)"), bpf)
+        help_button = QPushButton("?")
+        help_button.setAccessibleName(self.tr("Help for capture filters"))
+        help_button.clicked.connect(lambda: self.show_help("bpf"))
+        form.addRow(self.tr("Capture filter help"), help_button)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            names = tuple(item.data(Qt.ItemDataRole.UserRole) for item in listing.selectedItems())
+            if not names:
+                self.report_error(self.tr("Select at least one capture interface."))
+                return
+            self.capture_setup = names, bpf.text().strip()
+            self.refresh_actions()
+            if start:
+                self.start_capture()
+
+    def configure_capture(self, start=False):
+        self.work(
+            "capture-config", interfaces, lambda devices: self.capture_configuration(devices, start)
+        )
+
+    def start_capture(self):
+        if self.capture or {"load", "save"} & self.pending_jobs:
+            return
+        if not self.capture_setup:
+            self.configure_capture(start=True)
+            return
+        if not self.discard_ok():
+            return
+        limits = self.preferences_limits()
+        self.install_rows(Workspace([], {}, None, limits))
+        self.capture = PassiveCapture(*self.capture_setup)
+        capture = self.capture
+        self.paused_rows.clear()
+
+        def run():
+            store = FrameStore(limits)
+
+            def handle(frame):
+                row = capture_row(store, frame)
+                while not capture.stop_requested.is_set():
+                    try:
+                        self.capture_queue.put(row, timeout=0.1)
+                        break
+                    except queue.Full:
+                        pass
+
+            try:
+                capture.run(handle)
+            except WorkspaceLimitError as error:
+                return str(error)
+            return self.tr("Capture stopped")
+
+        self.work("capture", run, lambda notice: self.statusBar().showMessage(notice, 8000))
+        self.statusBar().showMessage(self.tr("Passive capture running"))
+        self.update_status()
+
+    def stop_capture(self):
+        if self.capture:
+            self.capture.stop()
+            self.statusBar().showMessage(self.tr("Stopping capture…"))
+
+    def restart_capture(self):
+        if self.capture:
+            self.stop_capture()
+            QTimer.singleShot(100, self.restart_capture)
+        elif "capture" not in self.pending_jobs:
+            self.start_capture()
+
+    def drain_capture(self):
+        rows = []
+        for _ in range(512):
+            try:
+                rows.append(self.capture_queue.get_nowait())
+            except queue.Empty:
+                break
+        if self.pause_action.isChecked():
+            self.paused_rows.extend(rows)
+            return
+        if self.paused_rows or rows:
+            rows = self.paused_rows + rows
+            self.paused_rows.clear()
+            empty = not self.model.rows
+            self.original_size += sum(row.entry.frame.captured_length for row in rows)
+            self.model.append(rows)
+            if empty and self.proxy.rowCount():
+                self.packets.setCurrentIndex(self.proxy.index(0, 0))
+            self.mark_dirty()
+            self.update_status()
+
+    def toggle_pause(self):
+        if not self.pause_action.isChecked():
+            self.drain_capture()
+
+    def toggle_ignored(self, checked):
+        self.proxy.hide_ignored = checked
+        self.proxy.invalidateFilter()
+        self.update_status()
+
+    def focus_filter(self):
+        self.filter_entry.setFocus()
+        self.filter_entry.lineEdit().selectAll()
+
+    def clear_filter(self):
+        self.filter_revision += 1
+        self.filter_entry.setEditText("")
+        self.proxy.matches = None
+        self.proxy.invalidateFilter()
+        if hasattr(self, "stats"):
+            self.update_status()
+
+    def apply_filter(self):
+        expression = self.filter_entry.currentText().strip()
+        if not expression:
+            self.clear_filter()
+            return
+        key = self.filter_type.currentData()
+        if self.capture:
+            self.statusBar().showMessage(
+                self.tr("Stop capture before filtering a complete workspace."), 5000
+            )
+            return
+        rows = tuple(self.model.rows)
+        self.filter_revision += 1
+        revision = self.filter_revision
+
+        def matches():
+            if key == "display":
+                return display_matches((row.entry.frame.load() for row in rows), expression)
+            found = set()
+            needle = (
+                bytes.fromhex(expression) if key == "hex" else expression.casefold().encode("utf-8")
+            )
+            field, sep, expected = expression.partition("=")
+            for row in rows:
+                frame, summary = row.entry.frame, row.summary
+                if key == "hex":
+                    ok = needle in frame.data
+                elif key == "field":
+                    ok = any(
+                        node.name == field.strip() and (not sep or node.value == expected.strip())
+                        for node in fields_in(decode(frame.load()).fields)
+                    )
+                else:
+                    values = " ".join(
+                        (
+                            summary.source,
+                            summary.destination,
+                            summary.protocol,
+                            summary.info,
+                            row.entry.comment,
+                        )
+                    ).casefold()
+                    ok = expression.casefold() in values or needle in frame.data.lower()
+                if ok:
+                    found.add(frame.number)
+            return found
+
+        def show(found):
+            if revision != self.filter_revision:
+                return
+            self.proxy.matches = found
+            self.proxy.invalidateFilter()
+            history = self.settings.value(f"filters/{key}", [], list)
+            history = [expression] + [item for item in history if item != expression]
+            self.settings.setValue(f"filters/{key}", history[:20])
+            if self.filter_entry.findText(expression) < 0:
+                self.filter_entry.addItem(expression)
+            self.statusBar().showMessage(self.tr("Filter applied"), 3000)
+            self.update_status()
+
+        self.work("filter", matches, show)
+
+    def columns_menu(self, point):
+        menu = QMenu(self)
+        for index in range(len(HEADERS)):
+            action = menu.addAction(self.model.headerData(index, Qt.Orientation.Horizontal))
+            action.setCheckable(True)
+            action.setChecked(not self.packets.isColumnHidden(index))
+            action.triggered.connect(
+                lambda show, index=index: self.packets.setColumnHidden(index, not show)
+            )
+        menu.exec(self.packets.horizontalHeader().mapToGlobal(point))
+
+    def packet_menu(self, point):
+        index = self.packets.indexAt(point)
+        if not index.isValid():
+            return
+        row = self.proxy.mapToSource(index).row()
+        entry = self.model.rows[row].entry
+        menu = QMenu(self)
+        for bit, label in (
+            (1, self.tr("Mark Packet")),
+            (
+                2,
+                self.tr("Favorite"),
+            ),
+            (4, self.tr("Ignore Packet")),
+        ):
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(bool(entry.flags & bit))
+            action.triggered.connect(
+                lambda _checked, bit=bit: self.annotate(
+                    row, replace(entry, flags=entry.flags ^ bit)
+                )
+            )
+        menu.addAction(self.tr("Edit Comment…"), lambda: self.comment(row))
+        menu.exec(self.packets.viewport().mapToGlobal(point))
+
+    def annotate(self, row, entry):
+        self.model.rows[row].entry = entry
+        self.model.row_changed(row)
+        self.proxy.invalidateFilter()
+        self.mark_dirty()
+        self.update_status()
+
+    def comment(self, row):
+        entry = self.model.rows[row].entry
+        text, ok = QInputDialog.getMultiLineText(
+            self, self.tr("Packet Comment"), self.tr("Comment"), entry.comment
+        )
+        if ok:
+            self.annotate(row, replace(entry, comment=text[:8192]))
+
+    def packet_changed(self, current, previous):
+        self.current = self.proxy.mapToSource(current).row() if current.isValid() else None
+        reference = self.model.rows[self.current].entry.frame if self.current is not None else None
+        if reference is self.requested_frame:
+            return
+        self.requested_frame = reference
+        self.selected_frame = None
+        self.active_field = None
+        self.current_fields = ()
+        self.working = WorkingCopy(b"")
+        self.payload.set_views({})
+        self.tree.set_fields((), self.working)
+        self.bytes.reset(self.working)
+        self.field_editor.set_field(None, self.working)
+        self.load_selection()
+        self.refresh_actions()
+
+    def load_selection(self):
+        reference = self.requested_frame
+        if (
+            reference is None
+            or self.selected_frame is reference
+            or "selection" in self.pending_jobs
+        ):
+            return
+
+        def read():
+            try:
+                frame = reference.load()
+            except OSError as error:
+                return None, str(error)
+            return frame, decode(frame).fields
+
+        def show(result):
+            if self.requested_frame is not reference or self.current is None:
+                return
+            frame, fields = result
+            if frame is None:
+                self.requested_frame = None
+                self.report_error(fields)
+                return
+            self.selected_frame = reference
+            entry = self.model.rows[self.current].entry
+            self.working = self.copies.get(frame.number) or WorkingCopy(frame.data, entry.working)
+            self.current_fields = fields
+            self.tree.set_fields(fields, self.working)
+            self.bytes.reset(self.working)
+            self.field_editor.set_field(None, self.working)
+
+        self.work("selection", read, show)
+
+    def field_changed(self, field):
+        self.active_field = field if isinstance(field, Field) else None
+        self.field_editor.set_field(self.active_field, self.working)
+        if not self.syncing and self.active_field and self.active_field.span:
+            self.bytes.show_span(self.active_field.span)
+
+    def byte_changed(self, offset):
+        self.syncing = True
+        try:
+            self.tree.select_byte(offset)
+        finally:
+            self.syncing = False
+
+    def edited(self):
+        if self.current is None or self.selected_frame is None or self.capture is not None:
+            return
+        row = self.model.rows[self.current]
+        entry = row.entry
+        updated = self.working.data if self.working.data != self.working.original else None
+        new_size = self.working_size - len(entry.working or b"") + len(updated or b"")
+        try:
+            self.workspace_limits.check(len(self.model.rows), self.original_size, new_size)
+        except WorkspaceLimitError as error:
+            self.working = WorkingCopy(entry.frame.data, entry.working)
+            self.copies.pop(entry.frame.number, None)
+            self.bytes.reset(self.working)
+            self.tree.set_fields(self.current_fields, self.working)
+            self.field_editor.set_field(None, self.working)
+            self.report_error(str(error))
+            return
+        self.working_size = new_size
+        self.copies[entry.frame.number] = self.working
+        self.copies.move_to_end(entry.frame.number)
+        if len(self.copies) > 16:
+            self.copies.popitem(last=False)
+        patches = tuple(
+            f"{patch.label} @ 0x{patch.span.start:X} ({patch.span.size} bytes)"
+            for patch in self.working.undo_stack
+        )
+        row.entry = replace(entry, working=updated, history=patches or entry.history)
+        self.bytes.model.changed()
+        self.bytes.update_selection()
+        self.tree.refresh_values()
+        self.field_editor.set_field(self.active_field, self.working)
+        self.mark_dirty()
+
+    def undo(self):
+        if self.packets.hasFocus() or self.bytes.table.hasFocus() or self.tree.hasFocus():
+            self.working.undo()
+            self.edited()
+
+    def redo(self):
+        if self.packets.hasFocus() or self.bytes.table.hasFocus() or self.tree.hasFocus():
+            self.working.redo()
+            self.edited()
+
+    def restore(self):
+        self.working.restore(Span(0, len(self.working.original)))
+        self.edited()
+
+    def reveal(self, key):
+        dock = self.panels[key]
+        dock.show()
+        dock.raise_()
+
+    def full_details(self):
+        if self.current is None:
+            return
+        entry = self.model.rows[self.current].entry
+
+        def show(nodes):
+            if self.current is None or self.model.rows[self.current].entry.frame is not entry.frame:
+                return
+            self.current_fields += (Field("tshark", "TShark", children=nodes),)
+            self.tree.set_fields(self.current_fields, self.working)
+
+        self.work("tshark", lambda: dissect(entry.frame.load()), show)
+
+    def show_payload(self):
+        if self.current is None:
+            return
+        frame = self.model.rows[self.current].entry.frame
+        data = self.working.data
+        span = decode(with_data(frame.load(), data)).payload
+        if span is None:
+            self.payload.set_views(
+                {self.tr("Summary"): self.tr("The selected frame has no mapped payload.")}
+            )
+            self.reveal("payload")
+            return
+
+        def show(views):
+            if self.current is not None and self.model.rows[self.current].entry.frame is frame:
+                self.payload.set_views(views)
+                self.reveal("payload")
+
+        self.work("payload", lambda: inspect_payload(span.read(data)), show)
+
+    def flows(self):
+        rows = tuple((row.entry.frame, row.summary) for row in self.model.rows)
+
+        def calculate():
+            flows = conversations(rows)
+            protocols = Counter(summary.protocol for _frame, summary in rows)
+            endpoints = Counter(
+                value
+                for _frame, summary in rows
+                for value in (summary.source, summary.destination)
+                if value
+            )
+            distribution = Counter(
+                frame.timestamp_ns // 1_000_000_000
+                for frame, _summary in rows
+                if frame.timestamp_ns is not None
+            )
+            return flows, protocols, endpoints, distribution
+
+        def show(data):
+            flows, protocols, endpoints, distribution = data
+            self.last_flows = flows
+            self.analysis.set_views(
+                {
+                    self.tr("Conversations"): "\n".join(
+                        f"{flow.protocol:4}  {flow.a[0]}:{flow.a[1]} ↔ {flow.b[0]}:{flow.b[1]}  "
+                        f"{flow.packets_ab}/{flow.packets_ba} frames  {flow.bytes_ab}/{flow.bytes_ba} B  "
+                        f"{(flow.last - flow.first) / 1e9:.6f}s"
+                        if flow.first is not None and flow.last is not None
+                        else f"{flow.protocol} {flow.a} ↔ {flow.b}  {flow.bytes_ab}/{flow.bytes_ba} B"
+                        for flow in flows[:10000]
+                    )
+                    or self.tr("No TCP or UDP conversations in this capture."),
+                    self.tr("Protocols"): "\n".join(
+                        f"{key:20} {value:8}" for key, value in protocols.most_common()
+                    ),
+                    self.tr("Endpoints"): "\n".join(
+                        f"{key:40} {value:8}" for key, value in endpoints.most_common(10000)
+                    ),
+                    self.tr("Timeline"): "\n".join(
+                        f"{key}  {value}" for key, value in sorted(distribution.items())[:10000]
+                    ),
+                }
+            )
+            self.reveal("analysis")
+
+        self.work("flows", calculate, show)
+
+    def save_flows(self):
+        if not hasattr(self, "last_flows"):
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, self.tr("Export Conversations"), "conversations.csv", "CSV (*.csv)"
+        )
+        if not path:
+            return
+        flows = self.last_flows
+
+        def write():
+            with Path(path).open("w", newline="", encoding="utf-8") as file:
+                writer = csv.writer(file)
+                writer.writerow(
+                    (
+                        "protocol",
+                        "a_ip",
+                        "a_port",
+                        "b_ip",
+                        "b_port",
+                        "frames_a_b",
+                        "frames_b_a",
+                        "bytes_a_b",
+                        "bytes_b_a",
+                        "first_ns",
+                        "last_ns",
+                    )
+                )
+                for flow in flows:
+                    writer.writerow(
+                        (
+                            flow.protocol,
+                            *flow.a,
+                            *flow.b,
+                            flow.packets_ab,
+                            flow.packets_ba,
+                            flow.bytes_ab,
+                            flow.bytes_ba,
+                            flow.first,
+                            flow.last,
+                        )
+                    )
+            return path
+
+        self.work("csv", write, lambda name: self.statusBar().showMessage(name, 5000))
+
+    def follow_tcp(self):
+        choices = [
+            (source, destination)
+            for flow in getattr(self, "last_flows", ())[:5000]
+            if flow.protocol == "TCP"
+            for source, destination in ((flow.a, flow.b), (flow.b, flow.a))
+        ]
+        if not choices:
+            self.statusBar().showMessage(self.tr("No TCP conversation is available."), 5000)
+            return
+        labels = [f"[{a[0]}]:{a[1]} → [{b[0]}]:{b[1]}" for a, b in choices]
+        label, accepted = QInputDialog.getItem(
+            self, self.tr("Follow TCP Direction…"), self.tr("Select direction"), labels, 0, False
+        )
+        if not accepted:
+            return
+        source, destination = choices[labels.index(label)]
+        frames = tuple(row.entry.frame for row in self.model.rows)
+
+        def show(result):
+            header = self.tr("TCP stream preview") + f"\n{label}\n"
+            summary = (
+                f"{len(result.chunks)} continuous ranges · {result.gaps} missing bytes · "
+                f"{result.overlap_bytes} overlapping bytes ({result.conflicting_bytes} different).\n"
+                "Positions are relative to the first observed payload segment. "
+                "Completeness beyond the observed sequence range is unknown."
+            )
+            if result.clipped:
+                summary += "\nPreview reached its byte or segment limit."
+            sections = "\n".join(f"[{offset:+d}] {data.hex(' ')}" for offset, data in result.chunks)
+            self.analysis.set_views(
+                {self.tr("Stream summary"): header + summary, self.tr("Stream bytes"): sections}
+            )
+            self.reveal("analysis")
+
+        self.work(
+            "stream",
+            lambda: tcp_stream((frame.load() for frame in frames), source, destination),
+            show,
+        )
+
+    def compare(self):
+        if self.current is None:
+            return
+        before, after = self.working.original, self.working.data
+        history = self.model.rows[self.current].entry.history
+
+        def changes():
+            ranges = []
+            positions = (index for index, (old, new) in enumerate(zip(before, after)) if old != new)
+            for _, group in groupby(enumerate(positions), key=lambda pair: pair[1] - pair[0]):
+                _, start = next(group)
+                end = start + 1
+                for _, offset in group:
+                    end = offset + 1
+                shown = min(end, start + 64)
+                ranges.append(
+                    f"0x{start:06X}–0x{end - 1:06X} ({end - start} B)\n"
+                    f"  {before[start:shown].hex(' ')}\n  {after[start:shown].hex(' ')}"
+                )
+                if len(ranges) == 10000:
+                    break
+            return ranges
+
+        def show(ranges):
+            self.analysis.set_views(
+                {
+                    self.tr("Changes"): "\n\n".join(ranges) or self.tr("No bytes were changed."),
+                    self.tr("Edit history"): "\n".join(history),
+                }
+            )
+            self.reveal("analysis")
+
+        self.work("compare", changes, show)
+
+    def checksums(self, fix):
+        if self.current is None:
+            return
+        frame = with_data(self.model.rows[self.current].entry.frame.load(), self.working.data)
+        fixed, checks = validate(frame, fix)
+        if fix and fixed != frame.data:
+            self.working.replace(Span(0, len(fixed)), fixed, "Recalculate checksums")
+            self.edited()
+        results = "\n".join(f"{check.name}: {check.detail}" for check in checks)
+        self.analysis.set_views(
+            {
+                self.tr("Validation"): results
+                + "\n\n"
+                + self.tr("Cryptographic integrity was not assessed.")
+            }
+        )
+        self.reveal("analysis")
+
+    def generate_template(self):
+        if self.current is None:
+            return
+        previous = self.protocol.source.toPlainText()
+        if (
+            previous != json.dumps(self.protocol.initial, indent=2)
+            and QMessageBox.question(
+                self,
+                self.tr("Generate Protocol Template"),
+                self.tr("Replace the current protocol definition?"),
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        entry = self.model.rows[self.current].entry
+        self.protocol.source.setPlainText(
+            from_fields(f"Packet {entry.frame.number}", self.current_fields)
+        )
+        self.protocol.refresh()
+        self.reveal("protocol")
+
+    def test_template(self, source):
+        selected = [
+            self.proxy.mapToSource(index).row()
+            for index in self.packets.selectionModel().selectedRows()
+        ]
+        if not selected:
+            self.protocol.result.setText(self.tr("Select one or more sample frames."))
+            return
+        if len(selected) > 1024:
+            self.protocol.result.setText(self.tr("Select at most 1,024 samples per test."))
+            return
+        samples = tuple(self.model.rows[row].entry.frame for row in selected)
+
+        def run():
+            definition = ProtocolTemplate.from_json(source)
+            preview = None
+            constants = {}
+            variable = set()
+            failures = []
+            for frame in samples:
+                data = frame.data
+                try:
+                    fields = definition.apply(data)
+                except ValueError as error:
+                    failures.append(f"#{frame.number}: {error}")
+                    continue
+                if len(samples) == 1:
+                    preview = fields
+                for field in fields_in(fields):
+                    if field.span:
+                        value = field.span, field.span.read(data)
+                        if field.name in constants and constants[field.name] != value:
+                            variable.add(field.name)
+                        constants.setdefault(field.name, value)
+            result = (
+                f"{len(samples) - len(failures)}/{len(samples)} samples valid. "
+                f"{len(constants) - len(variable)} constant, {len(variable)} variable fields."
+            )
+            return (
+                preview,
+                samples[0],
+                result + ("\n" + "\n".join(failures[:8]) if failures else ""),
+            )
+
+        def show(result):
+            preview, frame, text = result
+            self.protocol.result.setText(text)
+            if (
+                preview
+                and self.current is not None
+                and self.model.rows[self.current].entry.frame is frame
+            ):
+                self.current_fields += preview
+                self.tree.set_fields(self.current_fields, self.working)
+
+        self.work("template", run, show)
+
+    def simulate(self, source):
+        frames = tuple(row.entry.frame for row in self.model.rows)
+
+        def run():
+            rules = [rule for rule in compile_rules(source) if rule.enabled]
+            count = Counter({rule.name: 0 for rule in rules})
+            results = []
+            for reference in frames:
+                frame = reference.load()
+                values = field_values(frame.data, decode(frame).fields)
+                for rule in rules:
+                    if rule.match(values):
+                        count[rule.name] += 1
+                        if len(results) < 10000:
+                            results.append(f"#{frame.number}  {rule.name}")
+            return count, results
+
+        def show(results):
+            count, matches = results
+            self.rules.result.setText(
+                self.tr("Simulation complete. %1 total matches.").replace(
+                    "%1", str(sum(count.values()))
+                )
+            )
+            self.analysis.set_views(
+                {
+                    self.tr("Rule totals"): "\n".join(f"{name}: {n}" for name, n in count.items()),
+                    self.tr("Matches (first 10,000)"): "\n".join(matches),
+                }
+            )
+            self.reveal("analysis")
+
+        self.work("rules", run, show)
+
+    def run_python(self, source):
+        if self.current is None or self.capture:
+            self.python.console.setPlainText(self.tr("Select an offline sample packet."))
+            return
+        if (
+            QMessageBox.question(
+                self,
+                self.tr("Run Python source"),
+                self.tr("Run this source with your user permissions in a separate process?"),
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        data = self.working.data
+
+        def show(result):
+            ok, output = result
+            self.python.console.setPlainText(
+                (self.tr("Completed") if ok else self.tr("Execution failed")) + "\n" + output
+            )
+
+        self.work("python", lambda: run_source(source, data), show)
+
+    def session_metadata(self):
+        results = {key: value[:100_000] for key, value in list(self.analysis.views.items())[:8]}
+        return {
+            "templates": self.protocol.source.toPlainText(),
+            "rules": self.rules.source.toPlainText(),
+            "functions": self.python.functions.copy(),
+            "layout": bytes(self.saveState()).hex(),
+            "columns": bytes(self.packets.horizontalHeader().saveState()).hex(),
+            "analysis": results,
+            "view": {
+                "filter_type": self.filter_type.currentData(),
+                "expression": self.filter_entry.currentText(),
+                "matches": sorted(self.proxy.matches) if self.proxy.matches is not None else None,
+                "hide_ignored": self.proxy.hide_ignored,
+            },
+        }
+
+    def save(self, as_new=False):
+        if {"load", "save"} & self.pending_jobs:
+            return
+        path = self.project_path
+        if as_new or path is None:
+            filename, _ = QFileDialog.getSaveFileName(
+                self, self.tr("Save Session"), "session.polymorph", PROJECT_TYPES
+            )
+            if not filename:
+                return
+            path = Path(filename)
+            if not path.suffix:
+                path = path.with_suffix(".polymorph")
+        self.write_session(path, False)
+
+    def write_session(self, path, recovery):
+        entries = tuple(row.entry for row in self.model.rows)
+        limits = self.workspace_limits
+        metadata = self.session_metadata()
+        revision = self.changed_count
+
+        def write():
+            save_session(path, (entry.load() for entry in entries), metadata, limits)
+            return True
+
+        def done(_):
+            if recovery:
+                self.autosaved_count = revision
+            else:
+                self.project_path, self.saved_count = path, revision
+                self.setWindowTitle(f"{path.name} — Polymorph Studio")
+                self.statusBar().showMessage(self.tr("Session saved"), 5000)
+
+        self.work("autosave" if recovery else "save", write, done, quiet=recovery)
+
+    def recovery_path(self):
+        return Path(self.settings.fileName()).parent / "polymorph-recovery.polymorph"
+
+    def configure_autosave(self):
+        minutes = self.settings.value("session/autosave_minutes", 0, int)
+        self.autosave_timer.stop()
+        if minutes > 0:
+            self.autosave_timer.start(minutes * 60_000)
+
+    def autosave(self):
+        if self.changed_count == self.saved_count or self.changed_count == self.autosaved_count:
+            return
+        path = self.recovery_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            self.statusBar().showMessage(str(error), 5000)
+            return
+        self.write_session(path, True)
+
+    def preferences(self):
+        from polymorph.gui.app import apply_theme
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.tr("Preferences"))
+        form = QFormLayout(dialog)
+        theme = QComboBox()
+        for label, key in (
+            (self.tr("System"), "system"),
+            (self.tr("Light"), "light"),
+            (self.tr("Dark"), "dark"),
+        ):
+            theme.addItem(label, key)
+        theme.setCurrentIndex(
+            max(0, theme.findData(self.settings.value("appearance/theme", "system")))
+        )
+        font = QSpinBox()
+        font.setRange(8, 24)
+        font.setValue(self.settings.value("appearance/font", 10, int))
+        language = QComboBox()
+        language.addItem("English", "en")
+        language.addItem("Español", "es")
+        language.setCurrentIndex(
+            max(0, language.findData(self.settings.value("appearance/language", "en")))
+        )
+        autosave = QSpinBox()
+        autosave.setRange(0, 60)
+        autosave.setSpecialValueText(self.tr("Disabled"))
+        autosave.setValue(self.settings.value("session/autosave_minutes", 0, int))
+        limits = self.preferences_limits()
+        workspace_options = (
+            (
+                "limits/frames",
+                self.tr("Frame limit for new workspaces"),
+                1,
+                MAX_FRAMES,
+                limits.frames,
+            ),
+            (
+                "limits/storage_mib",
+                self.tr("Workspace storage limit (MiB)"),
+                1,
+                MAX_WORKSPACE_BYTES // MIB,
+                limits.total_bytes // MIB,
+            ),
+            (
+                "limits/buffer_mib",
+                self.tr("Original frame buffer in memory (MiB)"),
+                0,
+                MAX_SPOOL_MEMORY_BYTES // MIB,
+                limits.spool_memory_bytes // MIB,
+            ),
+            (
+                "limits/working_mib",
+                self.tr("Working copy memory limit (MiB)"),
+                0,
+                MAX_WORKING_BYTES // MIB,
+                limits.working_bytes // MIB,
+            ),
+        )
+        limit_fields = {}
+        for key, label, low, high, value in workspace_options:
+            spin = QSpinBox()
+            spin.setRange(low, high)
+            spin.setValue(value)
+            if key == "limits/buffer_mib":
+                spin.setSpecialValueText(self.tr("Use temporary disk storage from the start"))
+            limit_fields[key] = (label, spin)
+        for label, widget in (
+            (self.tr("Theme"), theme),
+            (self.tr("Font size (pt)"), font),
+            (self.tr("Language (after restart)"), language),
+            (self.tr("Recovery interval (minutes)"), autosave),
+        ):
+            form.addRow(label, widget)
+        for label, spin in limit_fields.values():
+            form.addRow(label, spin)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.settings.setValue("appearance/theme", theme.currentData())
+            self.settings.setValue("appearance/font", font.value())
+            self.settings.setValue("appearance/language", language.currentData())
+            self.settings.setValue("session/autosave_minutes", autosave.value())
+            for key, (_label, spin) in limit_fields.items():
+                self.settings.setValue(key, spin.value())
+            apply_theme(QApplication.instance(), self.settings)
+            self.refresh_icons()
+            self.configure_autosave()
+
+    def interception(self):
+        QMessageBox.information(
+            self,
+            self.tr("Interception Status"),
+            self.tr(
+                "Active interception is unavailable. Passive capture uses dumpcap; offline edits and rule results stay in the workspace."
+            ),
+        )
+
+    def context_help(self):
+        self.show_help(self.active_field.name if self.active_field else "")
+
+    def show_help(self, topic=""):
+        if not hasattr(self, "help_center"):
+            self.help_center = HelpCenter(self)
+        self.help_center.topic(topic)
+        self.help_center.show()
+        self.help_center.raise_()
+        self.help_center.activateWindow()
+
+    def show_diagnostics(self):
+        def show(report):
+            report["Workspace settings"] = "Writable" if self.settings.isWritable() else "Read-only"
+            data = json.dumps(report, indent=2)
+            dialog = QDialog(self)
+            dialog.setWindowTitle(self.tr("Diagnostics"))
+            dialog.resize(640, 480)
+            layout = QVBoxLayout(dialog)
+            content = TextViews()
+            content.set_views({self.tr("Redacted report"): data})
+            layout.addWidget(content)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            buttons.rejected.connect(dialog.reject)
+            copy = buttons.addButton(self.tr("Copy"), QDialogButtonBox.ButtonRole.ActionRole)
+            copy.clicked.connect(lambda: QApplication.clipboard().setText(data))
+
+            def export():
+                path, _ = QFileDialog.getSaveFileName(
+                    dialog,
+                    self.tr("Save Diagnostic Report"),
+                    "polymorph-diagnostics.json",
+                    "JSON (*.json)",
+                )
+                if path:
+                    try:
+                        Path(path).write_text(data + "\n", encoding="utf-8")
+                    except OSError as error:
+                        self.report_error(str(error))
+
+            save_button = buttons.addButton(
+                self.tr("Export…"), QDialogButtonBox.ButtonRole.ActionRole
+            )
+            save_button.clicked.connect(export)
+            layout.addWidget(buttons)
+            dialog.exec()
+
+        self.work("diagnostics", diagnostics, show)
+
+    def closeEvent(self, event):
+        if self.capture:
+            self.stop_capture()
+            event.ignore()
+            QTimer.singleShot(200, self.close)
+            return
+        if {"save", "autosave", "export"} & self.pending_jobs:
+            self.statusBar().showMessage(self.tr("Waiting for the current write to finish."))
+            event.ignore()
+            QTimer.singleShot(200, self.close)
+            return
+        if not self.discard_ok():
+            event.ignore()
+            return
+        self.settings.setValue("layout/geometry", self.saveGeometry())
+        self.settings.setValue("layout/docks", self.saveState())
+        self.settings.setValue("layout/columns", self.packets.horizontalHeader().saveState())
+        self.settings.sync()
+        super().closeEvent(event)

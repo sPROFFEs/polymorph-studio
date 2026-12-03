@@ -1,42 +1,79 @@
-# Polymorph
+# Polymorph Studio
 
-Polymorph is a tool that facilitates the modification of network traffic on the fly by allowing the execution of Python code on network packets that are intercepted in real time.
+Polymorph Studio is a Qt Widgets desktop workbench for inspecting packet captures, creating protocol definitions and testing edits against captured data. It is the desktop modernization of [Santiago Hernández Ramos's Polymorph](https://github.com/shramos/polymorph).
 
-This framework can be used to modify in real time network packets that implement any publicly specified network protocol. Additionally, it can be used to modify privately specified network protocols by creating custom abstractions and fields.
+![Polymorph Studio inspecting an imported PCAPNG with the IPv4 source address selected in the packet tree and highlighted in the hexadecimal pane](docs/images/workspace.png)
 
-# Installation
+Screenshot from the running desktop application on Linux. It shows an imported PCAPNG built from the synthetic regression fixture. The app opens with an empty workspace.
 
-Polymorph is specially designed to be installed and run on a Linux operating system. Before installing the framework, the following requirements must be installed:
-```
-sudo apt install build-essential python3-dev libnetfilter-queue-dev tshark tcpdump python3-pip wireshark git
-```
-After the installation of the dependencies, the framework itself can be installed with the Python pip package manager in the following way (to avoid errors, install Polymorph with the root user):
-```
-python -m venv polymorph_env
-source polymorph_env/bin/activate
-pip install git+https://github.com/kti/python-netfilterqueue
-pip install polymorph
-```
+## What you can do
 
-# Using Polymorph
+- Open PCAP and PCAPNG without elevated privileges. Inspect an immutable frame and its byte ranges, including Ethernet, VLAN, ARP, Linux cooked, loopback and raw IP layouts plus common IPv4/IPv6 transport headers.
+- Search captured bytes by text, hex or field. With TShark, apply Wireshark display expressions, complete field names and request extended dissection of a selected frame. Configure BPF separately when capturing passively with dumpcap.
+- Edit bytes or typed fields in a fixed-size working copy. Compare edits, undo or restore changes, and validate selected network and transport checksums. Export originals or a new capture containing working copies.
+- Generate protocol definitions from selected frames, import classic layout JSON, or define fields with offsets, lengths, byte order, masks and enumerations. Evaluate dynamic layouts against multiple samples.
+- Simulate grouped classification rules. Inspect payload encodings, statistics, conversations and a bounded preview of one TCP direction.
+- Store frames, annotations, edits, definitions and Python source in SQLite sessions. Run explicitly selected Python code on a sample in a separate process. The child uses your account permissions.
+- Use the offline help center, protocol encyclopedia, glossary and redacted diagnostics. The desktop controls support English and Spanish. The initial reference articles are in English.
 
-Below you can find some resources and practical examples with which you can learn how Polymorph works. I recommend that you read the articles in the following order:  
+## Installation
 
-0. [Setting up the enviroment](https://github.com/shramos/polymorph/wiki/Setting-up-the-enviroment)
-1. [Case Study. Part 1: How does Polymorph work?](https://github.com/shramos/polymorph/wiki/Case-Study.-Part-1:-How-does-Polymorph-work%3F) (Modifying ICMP on the fly)
-2. [Case Study. Part 2: Global variables](https://github.com/shramos/polymorph/wiki/Case-Study.-Part-2:-Global-variables) (Modifying ICMP on the fly)
-3. [Case Study. Part 3: Structs](https://github.com/shramos/polymorph/wiki/Case-Study.-Part-3:-Structs) (Modifying MQTT on the fly)
-4. [Case study. Part 4: Creating custom layers and fields](https://github.com/shramos/polymorph/wiki/Case-study.-Part-4:-Creating-custom-layers-and-fields) (Modifying MQTT on the fly)
+The source installation works with Python 3.11–3.13. In a clone of this repository:
 
-# Important Release Notes 
-[release-notes-2.0.4](https://github.com/shramos/polymorph/releases/tag/v2.0.4)  
-[release-notes-2.0.0](https://github.com/shramos/polymorph/blob/master/docs/release-notes/release-notes-2.0.0.md)  
-[release-notes-1.0.3](https://github.com/shramos/polymorph/blob/master/docs/release-notes/release-notes-1.0.3.md)  
-[release-notes-1.0.0](https://github.com/shramos/polymorph/blob/master/docs/release-notes/release-notes-1.0.0.md)
+    python -m venv .venv
+    source .venv/bin/activate
+    python -m pip install -c packaging/constraints.txt -e ".[gui]"
+    polymorph-studio
 
-# Disclaimer
-This program is published with the aim of being used for educational purposes and to help improve the security of the systems. I am not responsible for the misuse of this project.
+On Windows PowerShell, activate with .venv\Scripts\Activate.ps1. Use x86-64 Python for a Windows source installation.
 
-# Contact
+On Linux, Qt needs your graphical environment's display libraries. On Debian and Ubuntu, install libegl1, libgl1, libxkbcommon0 and libxcb-cursor0 through the system package manager if these are missing.
 
-[shramos@protonmail.com](mailto:shramos@protonmail.com)
+| Capability | Additional component |
+| --- | --- |
+| Offline PCAP/PCAPNG and built-in dissection | Available after installing the GUI extra |
+| Wireshark display filters and extended dissection | Wireshark's tshark on PATH or in its standard Windows installation |
+| Live passive capture | Wireshark's dumpcap plus permission to open the interface. On Windows use a supported, separately installed Npcap driver. Linux administrators can configure the distro's dumpcap permissions for selected users. Launch Polymorph Studio as a regular user. |
+| Classic terminal | Install the legacy extra, then run **polymorph legacy** |
+
+See the [Wireshark downloads](https://www.wireshark.org/download.html), [Wireshark capture privilege documentation](https://gitlab.com/wireshark/wireshark/-/wikis/CaptureSetup/CapturePrivileges) and [Npcap guide](https://npcap.com/guide/).
+
+## Quick start
+
+1. Use **File → Open Capture** and choose a PCAP or PCAPNG. Select a frame, then a field in **Packet Inspector**. The editor highlights the corresponding bytes.
+2. Use **Hex search** or **Field search** to narrow the list. For full Wireshark expressions select **TShark display filter**. **Capture → Interfaces** configures a BPF filter for future passive capture.
+3. For an edit, select bytes and use **Replace…**, or open **Window → Packet Editor** and edit the selected field. Use **Analyze → Compare Original and Working Copy** and **Analyze → Validate Structure and Checksums** to review the result.
+4. Choose **Analyze → Generate Protocol Template** to begin a field definition. Use **Test samples** with one or more highlighted frames. For rule simulation open **Window → Rule Builder**.
+5. Save a project through **File → Save Session**. **Export Capture** writes original frames. **Export Working Copies** writes edited bytes for frames with changes. Press **F1** for offline help.
+
+The core also provides commands without a GUI installation:
+
+    polymorph inspect capture.pcapng --limit 20
+    polymorph inspect capture.pcapng --display-filter "udp.dstport == 53"
+    polymorph template capture.pcapng --number 12
+    polymorph convert input.pcap output.pcapng
+    polymorph doctor
+
+## Executables and releases
+
+Published distributions will appear in [GitHub Releases](https://github.com/sPROFFEs/polymorph-studio/releases) after verification and redistribution review. The workflows build a Windows x86-64 ZIP with an executable and its supporting files, and a Linux x86-64 tarball. Extract the entire archive and launch the executable from its directory. Driver installation is separate. The native builds are unsigned. See [building releases](docs/releases.md) to create and verify a local archive.
+
+## Current limits
+
+New workspaces default to 100,000 frames and 192 MiB of original and working-copy bytes. Preferences can lower the frame limit, raise the storage budget to 2 GiB and control the two memory budgets. Original bytes spill from the in-memory buffer to a private temporary file. Working copies stay in memory, and live capture stops at the configured storage or frame limit. Editing controls are available after capture stops. PCAPNG export preserves frame bytes, wire length, timestamps, link types and interface names when available. It normalizes capture blocks and omits source options such as original packet comments, FCS metadata and interface identifiers. Session annotations are stored separately.
+
+Extended TShark details use a selected frame without full capture history. TCP previews verify sequence gaps and conflicting overlaps within the observed direction. IP fragment reassembly, encrypted payload decoding and live packet replacement are unavailable. The legacy shell-driven interception and ARP redirection entry points have been retired. The **Intercept** menu reports the current availability.
+
+See [the roadmap](ROADMAP.md) for verified features, platform checks and remaining work.
+
+## Development
+
+- [Contribution guide](CONTRIBUTING.md) for setup, tests, and translation commands.
+- [Architecture and audit](ARCHITECTURE.md) for module boundaries and upstream findings.
+- [Core API](docs/api.md) for frame I/O, templates, rules, sessions and Python sample functions.
+- [Security policy](SECURITY.md) for reporting security issues.
+- [Changelog](CHANGELOG.md) for compatibility changes.
+
+## License and credits
+
+The original repository includes the [GNU GPL version 2 license](LICENSE). Installation metadata now points to that license. The code retains the original contributor attributions, including Santiago Hernández Ramos and the notices in archived legacy modules. See the [third-party distribution notes](packaging/THIRD_PARTY.md) for Qt, Python, PyInstaller and external tools.

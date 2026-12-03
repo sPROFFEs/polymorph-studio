@@ -2,113 +2,63 @@
 # Copyright (C) 2020 Santiago Hernandez Ramos <shramos@protonmail.com>
 # For more information about the project: https://github.com/shramos/polymorph
 
-from scapy.sendrecv import sniff
-from scapy.utils import wrpcap
+import tempfile
+from pathlib import Path
+
+from polymorph.interceptor import Interceptor
+from polymorph.template import Template
 from polymorph.tgenerator import TGenerator
 from polymorph.tlist import TList
-from polymorph.template import Template
-from polymorph.spoofs.arpspoof import ARPpoisoner
-from polymorph.spoofs.poison import Poison
-from polymorph.interceptor import Interceptor
-import platform
-import polymorph
-import os
-from os.path import dirname, join
-
-POLYM_PATH = dirname(polymorph.__file__)
 
 
 def capture(userfilter=None, pcapname=".tmp.pcap", func=None, count=0, time=None, iface=None):
-    """This function is a wrapper function above the sniff scapy function. The
-    result is a list of templates. 
+    """Capture a bounded passive sample with Scapy for the legacy console."""
+    from scapy.sendrecv import sniff
+    from scapy.utils import PcapWriter
 
-    Parameters
-    ----------
-    userfilter : :obj:`str`
-        Filters to capture packets in Wireshark format.
-    pcapname : :obj:`str`
-        Path where the pcap will be written.
-    func : :obj:`function`
-        Function to be called when a packet arrive, the packet will be passed
-        as parameter.
-    count : int
-        Number of packets to capture.
-    time : int
-        Stop sniffing after a given time.
-    iface : :obj:`str`
-        Interface for capturing network packets
-
-    Returns
-    -------
-    :obj:`TList`
-        List of templates
-
-    """
-    if func:
-        plist = sniff(prn=func, count=count, timeout=time, iface=iface)
-    else:
-        plist = sniff(count=count, timeout=time, iface=iface)
-    # Save the list of packets to disk for later reading with Pyshark
-    if len(plist) > 0:
-        pcap_path = join(POLYM_PATH, pcapname)
-        wrpcap(pcap_path, plist)
-        tgen = TGenerator(pcap_path, userfilter)
-        # Returns a list of `Template` objects
-        tlist = TList(tgen, pcap_path)
-        return tlist
+    directory = tempfile.TemporaryDirectory(prefix="polymorph-legacy-")
+    pcap_path = Path(directory.name) / pcapname if pcapname == ".tmp.pcap" else Path(pcapname)
+    size = 0
+    captured = 0
+    try:
+        with PcapWriter(str(pcap_path), sync=True) as writer:
+            def receive(packet):
+                nonlocal captured, size
+                size += len(packet)
+                if size > 64 * 1024 * 1024:
+                    return
+                writer.write(packet)
+                captured += 1
+                if func:
+                    func(packet)
+            sniff(prn=receive, store=False, count=min(count or 10_000, 10_000),
+                  stop_filter=lambda _packet: size > 64 * 1024 * 1024, timeout=time, iface=iface)
+        if captured:
+            result = readpcap(str(pcap_path), userfilter)
+            result._capture_directory = directory
+            return result
+    except BaseException:
+        directory.cleanup()
+        raise
+    directory.cleanup()
     return None
 
 
 def readpcap(pcapfile, userfilter=None):
-    """This function is a wrapper function above the generate function from
-    `TGenerator` class. The result is a `TList` object.
-
-    Parameters
-    ----------
-    pcapfile : :obj:`str`
-        Path to a pcap file.
-
-    Returns
-    -------
-    :obj: `TList`
-        List of templates.
-
-    """
-    tgen = TGenerator(pcapfile, userfilter=userfilter)
-    return TList(tgen, pcap_path=pcapfile)
+    return TList(TGenerator(pcapfile, userfilter=userfilter), pcap_path=pcapfile)
 
 
 def readtemplate(path):
-    """This function reads a template from disk and returns its
-    representation.
-
-    Parameters
-    ----------
-    path : str
-        The path to the `Template`.
-
-    """
     return Template(from_path=path)
 
 
 def intercept(template=None):
-    interceptor = Interceptor(template=template)
-    interceptor.intercept()
+    return Interceptor(template).intercept()
 
 
 def set_ip_forwarding(value):
-    if platform.system() == "Linux":
-        with open('/proc/sys/net/ipv4/ip_forward', 'w') as file:
-            file.write(str(value))
-            file.close()
+    raise RuntimeError("Legacy host forwarding changes are unavailable")
 
 
-def get_arpspoofer(targets, gateway, iface=None, gatewaymac=None,
-                   ignore=None, arpmode='rep', mac=None, ip=None):
-    # Creating a poison object
-    poison = Poison(targets, gateway, gatewaymac, ignore,
-                    arpmode, iface, mac, ip)
-    # Creating an ARPpoisoner object
-    poisoner = ARPpoisoner(poison)
-    # return the poisoner
-    return poisoner
+def get_arpspoofer(*args, **kwargs):
+    raise RuntimeError("Legacy ARP redirection is unavailable")

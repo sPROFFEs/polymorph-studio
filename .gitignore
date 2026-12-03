@@ -8,3 +8,11 @@ __pycache__/*g
 *.tinterface_history
 *.tlinterface_history
 *.tmp.pcap
+
+.venv/
+.coverage*
+coverage.xml
+htmlcov/
+build/
+dist/
+*.egg-info/

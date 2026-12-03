@@ -1,0 +1,1133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="es">
+    <context>
+        <name>BytesPanel</name>
+        <message>
+            <source>Packet bytes</source>
+            <translation>Bytes del paquete</translation>
+        </message>
+        <message>
+            <source>Hexadecimal</source>
+            <translation>Hexadecimal</translation>
+        </message>
+        <message>
+            <source>Encoding used when replacing selected bytes</source>
+            <translation>Codificación para sustituir los bytes seleccionados</translation>
+        </message>
+        <message>
+            <source>Replace…</source>
+            <translation>Sustituir…</translation>
+        </message>
+        <message>
+            <source>Replace the selected bytes</source>
+            <translation>Sustituir los bytes seleccionados</translation>
+        </message>
+        <message>
+            <source>Find hex sequence</source>
+            <translation>Buscar secuencia hexadecimal</translation>
+        </message>
+        <message>
+            <source>Find</source>
+            <translation>Buscar</translation>
+        </message>
+        <message>
+            <source>Sequence was not found.</source>
+            <translation>No se encontró la secuencia.</translation>
+        </message>
+        <message>
+            <source>Find bytes</source>
+            <translation>Buscar bytes</translation>
+        </message>
+        <message>
+            <source>Replace bytes</source>
+            <translation>Sustituir bytes</translation>
+        </message>
+        <message>
+            <source>Replacement</source>
+            <translation>Sustitución</translation>
+        </message>
+        <message>
+            <source>Invalid replacement</source>
+            <translation>Sustitución no válida</translation>
+        </message>
+    </context>
+    <context>
+        <name>DefinitionPanel</name>
+        <message>
+            <source>Name</source>
+            <translation>Nombre</translation>
+        </message>
+        <message>
+            <source>Definition</source>
+            <translation>Definición</translation>
+        </message>
+        <message>
+            <source>Declarative JSON source</source>
+            <translation>Código fuente JSON declarativo</translation>
+        </message>
+        <message>
+            <source>Layer…</source>
+            <translation>Capa…</translation>
+        </message>
+        <message>
+            <source>Field…</source>
+            <translation>Campo…</translation>
+        </message>
+        <message>
+            <source>Rule…</source>
+            <translation>Regla…</translation>
+        </message>
+        <message>
+            <source>Group</source>
+            <translation>Grupo</translation>
+        </message>
+        <message>
+            <source>Condition…</source>
+            <translation>Condición…</translation>
+        </message>
+        <message>
+            <source>Duplicate</source>
+            <translation>Duplicar</translation>
+        </message>
+        <message>
+            <source>Enable / disable</source>
+            <translation>Activar / desactivar</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>Eliminar</translation>
+        </message>
+        <message>
+            <source>Import…</source>
+            <translation>Importar…</translation>
+        </message>
+        <message>
+            <source>Export…</source>
+            <translation>Exportar…</translation>
+        </message>
+        <message>
+            <source>Validate</source>
+            <translation>Validar</translation>
+        </message>
+        <message>
+            <source>Test samples</source>
+            <translation>Probar muestras</translation>
+        </message>
+        <message>
+            <source>Simulate capture</source>
+            <translation>Simular captura</translation>
+        </message>
+        <message>
+            <source>Layer</source>
+            <translation>Capa</translation>
+        </message>
+        <message>
+            <source>Enabled</source>
+            <translation>Activada</translation>
+        </message>
+        <message>
+            <source>Disabled</source>
+            <translation>Desactivada</translation>
+        </message>
+        <message>
+            <source>Definition is valid.</source>
+            <translation>La definición es válida.</translation>
+        </message>
+        <message>
+            <source>Condition group</source>
+            <translation>Grupo de condiciones</translation>
+        </message>
+        <message>
+            <source>Add layer</source>
+            <translation>Añadir capa</translation>
+        </message>
+        <message>
+            <source>Layer name</source>
+            <translation>Nombre de la capa</translation>
+        </message>
+        <message>
+            <source>Select a layer in the definition.</source>
+            <translation>Selecciona una capa en la definición.</translation>
+        </message>
+        <message>
+            <source>Add protocol field</source>
+            <translation>Añadir campo del protocolo</translation>
+        </message>
+        <message>
+            <source>Identifier</source>
+            <translation>Identificador</translation>
+        </message>
+        <message>
+            <source>Offset or expression</source>
+            <translation>Desplazamiento o expresión</translation>
+        </message>
+        <message>
+            <source>Size or expression</source>
+            <translation>Tamaño o expresión</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>Tipo</translation>
+        </message>
+        <message>
+            <source>Endianness</source>
+            <translation>Orden de bytes</translation>
+        </message>
+        <message>
+            <source>Mask</source>
+            <translation>Máscara</translation>
+        </message>
+        <message>
+            <source>Enumeration (JSON object)</source>
+            <translation>Enumeración (objeto JSON)</translation>
+        </message>
+        <message>
+            <source>Add rule</source>
+            <translation>Añadir regla</translation>
+        </message>
+        <message>
+            <source>Priority</source>
+            <translation>Prioridad</translation>
+        </message>
+        <message>
+            <source>Select a rule or condition group.</source>
+            <translation>Selecciona una regla o un grupo de condiciones.</translation>
+        </message>
+        <message>
+            <source>Add condition group</source>
+            <translation>Añadir grupo de condiciones</translation>
+        </message>
+        <message>
+            <source>Match</source>
+            <translation>Coincidir</translation>
+        </message>
+        <message>
+            <source>Add condition</source>
+            <translation>Añadir condición</translation>
+        </message>
+        <message>
+            <source>Field</source>
+            <translation>Campo</translation>
+        </message>
+        <message>
+            <source>Operator</source>
+            <translation>Operador</translation>
+        </message>
+        <message>
+            <source>Value type</source>
+            <translation>Tipo de valor</translation>
+        </message>
+        <message>
+            <source>Value</source>
+            <translation>Valor</translation>
+        </message>
+        <message>
+            <source>Import definition</source>
+            <translation>Importar definición</translation>
+        </message>
+        <message>
+            <source>Export definition</source>
+            <translation>Exportar definición</translation>
+        </message>
+        <message>
+            <source>Classic layout imported. Python function records were skipped.</source>
+            <translation>Se importó el diseño clásico. Se omitieron las funciones de Python.</translation>
+        </message>
+    </context>
+    <context>
+        <name>FieldEditor</name>
+        <message>
+            <source>Select a field with a physical byte range.</source>
+            <translation>Selecciona un campo con un rango de bytes físico.</translation>
+        </message>
+        <message>
+            <source>Field value</source>
+            <translation>Valor del campo</translation>
+        </message>
+        <message>
+            <source>Apply field edit</source>
+            <translation>Aplicar cambio al campo</translation>
+        </message>
+        <message>
+            <source>Restore field</source>
+            <translation>Restaurar campo</translation>
+        </message>
+        <message>
+            <source>Select a field with an editable byte range.</source>
+            <translation>Selecciona un campo con un rango de bytes editable.</translation>
+        </message>
+        <message>
+            <source>Original: %1</source>
+            <translation>Original: %1</translation>
+        </message>
+        <message>
+            <source>Set flag</source>
+            <translation>Activar indicador</translation>
+        </message>
+        <message>
+            <source>Integer value</source>
+            <translation>Valor entero</translation>
+        </message>
+        <message>
+            <source>Enumerated value</source>
+            <translation>Valor enumerado</translation>
+        </message>
+    </context>
+    <context>
+        <name>HelpCenter</name>
+        <message>
+            <source>Polymorph Help Center</source>
+            <translation>Centro de ayuda de Polymorph</translation>
+        </message>
+        <message>
+            <source>Search protocols and terms</source>
+            <translation>Buscar protocolos y términos</translation>
+        </message>
+        <message>
+            <source>Protocols</source>
+            <translation>Protocolos</translation>
+        </message>
+        <message>
+            <source>Glossary</source>
+            <translation>Glosario</translation>
+        </message>
+    </context>
+    <context>
+        <name>HexModel</name>
+        <message>
+            <source>Offset</source>
+            <translation>Desplazamiento</translation>
+        </message>
+    </context>
+    <context>
+        <name>PacketModel</name>
+        <message>
+            <source>Marked</source>
+            <translation>Marcado</translation>
+        </message>
+        <message>
+            <source>Favorite</source>
+            <translation>Favorito</translation>
+        </message>
+        <message>
+            <source>Ignored</source>
+            <translation>Ignorado</translation>
+        </message>
+        <message>
+            <source>Number</source>
+            <translation>Número</translation>
+        </message>
+        <message>
+            <source>Timestamp</source>
+            <translation>Marca temporal</translation>
+        </message>
+        <message>
+            <source>Source</source>
+            <translation>Origen</translation>
+        </message>
+        <message>
+            <source>Destination</source>
+            <translation>Destino</translation>
+        </message>
+        <message>
+            <source>Protocol</source>
+            <translation>Protocolo</translation>
+        </message>
+        <message>
+            <source>Length</source>
+            <translation>Longitud</translation>
+        </message>
+        <message>
+            <source>Info</source>
+            <translation>Información</translation>
+        </message>
+    </context>
+    <context>
+        <name>PacketTree</name>
+        <message>
+            <source>Protocol / Field</source>
+            <translation>Protocolo / Campo</translation>
+        </message>
+        <message>
+            <source>Value</source>
+            <translation>Valor</translation>
+        </message>
+        <message>
+            <source>Offset</source>
+            <translation>Desplazamiento</translation>
+        </message>
+        <message>
+            <source>Size</source>
+            <translation>Tamaño</translation>
+        </message>
+        <message>
+            <source>Copy text</source>
+            <translation>Copiar texto</translation>
+        </message>
+        <message>
+            <source>Copy hexadecimal</source>
+            <translation>Copiar hexadecimal</translation>
+        </message>
+        <message>
+            <source>Copy decimal</source>
+            <translation>Copiar decimal</translation>
+        </message>
+        <message>
+            <source>Copy binary</source>
+            <translation>Copiar binario</translation>
+        </message>
+        <message>
+            <source>Copy Python bytes</source>
+            <translation>Copiar bytes de Python</translation>
+        </message>
+        <message>
+            <source>Copy byte array</source>
+            <translation>Copiar matriz de bytes</translation>
+        </message>
+        <message>
+            <source>Copy Base64</source>
+            <translation>Copiar Base64</translation>
+        </message>
+        <message>
+            <source>Protocol help</source>
+            <translation>Ayuda del protocolo</translation>
+        </message>
+    </context>
+    <context>
+        <name>PythonPanel</name>
+        <message>
+            <source>Python source</source>
+            <translation>Código fuente de Python</translation>
+        </message>
+        <message>
+            <source>Python output</source>
+            <translation>Salida de Python</translation>
+        </message>
+        <message>
+            <source>New…</source>
+            <translation>Nuevo…</translation>
+        </message>
+        <message>
+            <source>Import…</source>
+            <translation>Importar…</translation>
+        </message>
+        <message>
+            <source>Export…</source>
+            <translation>Exportar…</translation>
+        </message>
+        <message>
+            <source>Validate</source>
+            <translation>Validar</translation>
+        </message>
+        <message>
+            <source>Run sample…</source>
+            <translation>Ejecutar muestra…</translation>
+        </message>
+        <message>
+            <source>Find / replace…</source>
+            <translation>Buscar y sustituir…</translation>
+        </message>
+        <message>
+            <source>API: analyze(packet) receives immutable bytes. Return a result or use print().</source>
+            <translation>API: analyze(packet) recibe bytes inmutables. Devuelve un resultado o usa print().</translation>
+        </message>
+        <message>
+            <source>The source name must be a Python identifier.</source>
+            <translation>El nombre debe ser un identificador de Python.</translation>
+        </message>
+        <message>
+            <source>That source name is already in use.</source>
+            <translation>Ese nombre ya está en uso.</translation>
+        </message>
+        <message>
+            <source>New Python source</source>
+            <translation>Nuevo código fuente de Python</translation>
+        </message>
+        <message>
+            <source>Name</source>
+            <translation>Nombre</translation>
+        </message>
+        <message>
+            <source>Import Python</source>
+            <translation>Importar Python</translation>
+        </message>
+        <message>
+            <source>Export Python</source>
+            <translation>Exportar Python</translation>
+        </message>
+        <message>
+            <source>Source syntax and entry point are valid.</source>
+            <translation>La sintaxis y el punto de entrada son válidos.</translation>
+        </message>
+        <message>
+            <source>Find / replace</source>
+            <translation>Buscar y sustituir</translation>
+        </message>
+        <message>
+            <source>Find text</source>
+            <translation>Buscar texto</translation>
+        </message>
+        <message>
+            <source>Replace all</source>
+            <translation>Sustituir todo</translation>
+        </message>
+        <message>
+            <source>Replacement (Cancel to find next)</source>
+            <translation>Sustitución (Cancelar para buscar la siguiente coincidencia)</translation>
+        </message>
+        <message>
+            <source>Manage sources</source>
+            <translation>Gestionar fuentes</translation>
+        </message>
+        <message>
+            <source>Move earlier</source>
+            <translation>Mover hacia arriba</translation>
+        </message>
+        <message>
+            <source>Move later</source>
+            <translation>Mover hacia abajo</translation>
+        </message>
+        <message>
+            <source>Remove source…</source>
+            <translation>Eliminar fuente…</translation>
+        </message>
+        <message>
+            <source>Remove source</source>
+            <translation>Eliminar fuente</translation>
+        </message>
+        <message>
+            <source>Remove the selected Python source?</source>
+            <translation>¿Eliminar la fuente Python seleccionada?</translation>
+        </message>
+    </context>
+    <context>
+        <name>SourceEditor</name>
+        <message>
+            <source>Complete</source>
+            <translation>Completar</translation>
+        </message>
+        <message>
+            <source>Completion</source>
+            <translation>Sugerencia</translation>
+        </message>
+    </context>
+    <context>
+        <name>TextViews</name>
+        <message>
+            <source>Representation</source>
+            <translation>Representación</translation>
+        </message>
+    </context>
+    <context>
+        <name>Window</name>
+        <message>
+            <source>Captured frames</source>
+            <translation>Tramas capturadas</translation>
+        </message>
+        <message>
+            <source>Ready. Open a capture or select a live interface.</source>
+            <translation>Listo. Abre una captura o selecciona una interfaz de red.</translation>
+        </message>
+        <message>
+            <source>Text search</source>
+            <translation>Buscar texto</translation>
+        </message>
+        <message>
+            <source>Hex search</source>
+            <translation>Buscar hexadecimal</translation>
+        </message>
+        <message>
+            <source>Field search</source>
+            <translation>Buscar campos</translation>
+        </message>
+        <message>
+            <source>TShark display filter</source>
+            <translation>Filtro de visualización de TShark</translation>
+        </message>
+        <message>
+            <source>TShark is required</source>
+            <translation>Se necesita TShark</translation>
+        </message>
+        <message>
+            <source>Search locally or apply a TShark display expression</source>
+            <translation>Busca localmente o aplica una expresión de TShark</translation>
+        </message>
+        <message>
+            <source>Search expression</source>
+            <translation>Expresión de búsqueda</translation>
+        </message>
+        <message>
+            <source>Apply</source>
+            <translation>Aplicar</translation>
+        </message>
+        <message>
+            <source>Validate and apply the current expression</source>
+            <translation>Validar y aplicar la expresión</translation>
+        </message>
+        <message>
+            <source>Clear</source>
+            <translation>Borrar</translation>
+        </message>
+        <message>
+            <source>Show all frames</source>
+            <translation>Mostrar todas las tramas</translation>
+        </message>
+        <message>
+            <source>Search addresses, summaries and packet text</source>
+            <translation>Buscar direcciones, resúmenes o texto de paquetes</translation>
+        </message>
+        <message>
+            <source>Example: 48 65 6c 6c 6f</source>
+            <translation>Ejemplo: 48 65 6c 6c 6f</translation>
+        </message>
+        <message>
+            <source>Example: ip.src=192.0.2.10 or tcp.dstport</source>
+            <translation>Ejemplo: ip.src=192.0.2.10 o tcp.dstport</translation>
+        </message>
+        <message>
+            <source>Example: tcp.port == 443</source>
+            <translation>Ejemplo: tcp.port == 443</translation>
+        </message>
+        <message>
+            <source>Packet Inspector</source>
+            <translation>Inspector de paquetes</translation>
+        </message>
+        <message>
+            <source>Hex Editor</source>
+            <translation>Editor hexadecimal</translation>
+        </message>
+        <message>
+            <source>Packet Editor</source>
+            <translation>Editor de paquetes</translation>
+        </message>
+        <message>
+            <source>Payload Inspector</source>
+            <translation>Inspector de carga útil</translation>
+        </message>
+        <message>
+            <source>Analysis Results</source>
+            <translation>Resultados del análisis</translation>
+        </message>
+        <message>
+            <source>Protocol Builder</source>
+            <translation>Diseñador de protocolos</translation>
+        </message>
+        <message>
+            <source>Rule Builder</source>
+            <translation>Diseñador de reglas</translation>
+        </message>
+        <message>
+            <source>Python Functions</source>
+            <translation>Funciones de Python</translation>
+        </message>
+        <message>
+            <source>&amp;File</source>
+            <translation>&amp;Archivo</translation>
+        </message>
+        <message>
+            <source>&amp;Edit</source>
+            <translation>&amp;Editar</translation>
+        </message>
+        <message>
+            <source>&amp;View</source>
+            <translation>&amp;Ver</translation>
+        </message>
+        <message>
+            <source>&amp;Capture</source>
+            <translation>&amp;Capturar</translation>
+        </message>
+        <message>
+            <source>&amp;Analyze</source>
+            <translation>A&amp;nalizar</translation>
+        </message>
+        <message>
+            <source>&amp;Intercept</source>
+            <translation>&amp;Interceptar</translation>
+        </message>
+        <message>
+            <source>&amp;Tools</source>
+            <translation>&amp;Herramientas</translation>
+        </message>
+        <message>
+            <source>&amp;Window</source>
+            <translation>Ve&amp;ntana</translation>
+        </message>
+        <message>
+            <source>&amp;Help</source>
+            <translation>A&amp;yuda</translation>
+        </message>
+        <message>
+            <source>Capture toolbar</source>
+            <translation>Barra de herramientas de captura</translation>
+        </message>
+        <message>
+            <source>&amp;Open Capture…</source>
+            <translation>&amp;Abrir captura…</translation>
+        </message>
+        <message>
+            <source>Open Session…</source>
+            <translation>Abrir sesión…</translation>
+        </message>
+        <message>
+            <source>&amp;Export Capture…</source>
+            <translation>&amp;Exportar captura…</translation>
+        </message>
+        <message>
+            <source>Export Working Copies…</source>
+            <translation>Exportar copias de trabajo…</translation>
+        </message>
+        <message>
+            <source>&amp;Save Session</source>
+            <translation>&amp;Guardar sesión</translation>
+        </message>
+        <message>
+            <source>Save Session As…</source>
+            <translation>Guardar sesión como…</translation>
+        </message>
+        <message>
+            <source>Open Recovery Session</source>
+            <translation>Abrir sesión de recuperación</translation>
+        </message>
+        <message>
+            <source>E&amp;xit</source>
+            <translation>&amp;Salir</translation>
+        </message>
+        <message>
+            <source>&amp;Undo Packet Edit</source>
+            <translation>&amp;Deshacer cambio</translation>
+        </message>
+        <message>
+            <source>&amp;Redo Packet Edit</source>
+            <translation>&amp;Rehacer cambio</translation>
+        </message>
+        <message>
+            <source>Restore Original Packet</source>
+            <translation>Restaurar paquete original</translation>
+        </message>
+        <message>
+            <source>&amp;Find Packets</source>
+            <translation>&amp;Buscar paquetes</translation>
+        </message>
+        <message>
+            <source>Apply Filter</source>
+            <translation>Aplicar filtro</translation>
+        </message>
+        <message>
+            <source>Clear Filter</source>
+            <translation>Borrar filtro</translation>
+        </message>
+        <message>
+            <source>Hide Ignored Packets</source>
+            <translation>Ocultar paquetes ignorados</translation>
+        </message>
+        <message>
+            <source>&amp;Interfaces…</source>
+            <translation>&amp;Interfaces…</translation>
+        </message>
+        <message>
+            <source>&amp;Start</source>
+            <translation>&amp;Iniciar</translation>
+        </message>
+        <message>
+            <source>S&amp;top</source>
+            <translation>De&amp;tener</translation>
+        </message>
+        <message>
+            <source>&amp;Restart</source>
+            <translation>&amp;Reiniciar</translation>
+        </message>
+        <message>
+            <source>&amp;Pause Updates</source>
+            <translation>&amp;Pausar actualizaciones</translation>
+        </message>
+        <message>
+            <source>Dissect Selected Frame with TShark</source>
+            <translation>Diseccionar la trama seleccionada con TShark</translation>
+        </message>
+        <message>
+            <source>Inspect Payload</source>
+            <translation>Inspeccionar carga útil</translation>
+        </message>
+        <message>
+            <source>Endpoints and Conversations</source>
+            <translation>Extremos y conversaciones</translation>
+        </message>
+        <message>
+            <source>Export Conversation Statistics…</source>
+            <translation>Exportar estadísticas de conversaciones…</translation>
+        </message>
+        <message>
+            <source>Validate Structure and Checksums</source>
+            <translation>Validar estructura y sumas de comprobación</translation>
+        </message>
+        <message>
+            <source>Recalculate Supported Checksums</source>
+            <translation>Recalcular sumas de comprobación compatibles</translation>
+        </message>
+        <message>
+            <source>Generate Protocol Template</source>
+            <translation>Generar plantilla de protocolo</translation>
+        </message>
+        <message>
+            <source>Interception Status</source>
+            <translation>Estado de la interceptación</translation>
+        </message>
+        <message>
+            <source>&amp;Preferences…</source>
+            <translation>&amp;Preferencias…</translation>
+        </message>
+        <message>
+            <source>Diagnostics…</source>
+            <translation>Diagnóstico…</translation>
+        </message>
+        <message>
+            <source>Help Center</source>
+            <translation>Centro de ayuda</translation>
+        </message>
+        <message>
+            <source>Polymorph Studio</source>
+            <translation>Polymorph Studio</translation>
+        </message>
+        <message>
+            <source>Install Wireshark dumpcap to enable passive capture</source>
+            <translation>Instala dumpcap de Wireshark para habilitar la captura pasiva</translation>
+        </message>
+        <message>
+            <source>Install TShark for extended protocol dissection</source>
+            <translation>Instala TShark para ampliar la disección de protocolos</translation>
+        </message>
+        <message>
+            <source>%1 shown / %2 frames · %3</source>
+            <translation>%1 visibles / %2 tramas · %3</translation>
+        </message>
+        <message>
+            <source>Passive capture</source>
+            <translation>Captura pasiva</translation>
+        </message>
+        <message>
+            <source>Offline</source>
+            <translation>Sin conexión</translation>
+        </message>
+        <message>
+            <source>Unsaved session changes</source>
+            <translation>Cambios de sesión sin guardar</translation>
+        </message>
+        <message>
+            <source>Continue without saving the current session?</source>
+            <translation>¿Continuar sin guardar la sesión actual?</translation>
+        </message>
+        <message>
+            <source>Reading %1…</source>
+            <translation>Leyendo %1…</translation>
+        </message>
+        <message>
+            <source>Open Capture</source>
+            <translation>Abrir captura</translation>
+        </message>
+        <message>
+            <source>Open Session</source>
+            <translation>Abrir sesión</translation>
+        </message>
+        <message>
+            <source>Loaded %1 frames</source>
+            <translation>Se cargaron %1 tramas</translation>
+        </message>
+        <message>
+            <source>Export Capture</source>
+            <translation>Exportar captura</translation>
+        </message>
+        <message>
+            <source>Exported %1</source>
+            <translation>Se exportó %1</translation>
+        </message>
+        <message>
+            <source>Passive Capture Interfaces</source>
+            <translation>Interfaces de captura pasiva</translation>
+        </message>
+        <message>
+            <source>Network interfaces</source>
+            <translation>Interfaces de red</translation>
+        </message>
+        <message>
+            <source>BPF is compiled by dumpcap when opening the selected interfaces</source>
+            <translation>Dumpcap compila el filtro BPF al abrir las interfaces seleccionadas</translation>
+        </message>
+        <message>
+            <source>Capture filter (BPF)</source>
+            <translation>Filtro de captura (BPF)</translation>
+        </message>
+        <message>
+            <source>Help for capture filters</source>
+            <translation>Ayuda de filtros de captura</translation>
+        </message>
+        <message>
+            <source>Capture filter help</source>
+            <translation>Ayuda de filtros de captura</translation>
+        </message>
+        <message>
+            <source>Select at least one capture interface.</source>
+            <translation>Selecciona al menos una interfaz de captura.</translation>
+        </message>
+        <message>
+            <source>Capture stopped</source>
+            <translation>Captura detenida</translation>
+        </message>
+        <message>
+            <source>Passive capture running</source>
+            <translation>Captura pasiva en curso</translation>
+        </message>
+        <message>
+            <source>Stopping capture…</source>
+            <translation>Deteniendo captura…</translation>
+        </message>
+        <message>
+            <source>Stop capture before filtering a complete workspace.</source>
+            <translation>Detén la captura antes de filtrar todo el espacio de trabajo.</translation>
+        </message>
+        <message>
+            <source>Filter applied</source>
+            <translation>Filtro aplicado</translation>
+        </message>
+        <message>
+            <source>Mark Packet</source>
+            <translation>Marcar paquete</translation>
+        </message>
+        <message>
+            <source>Favorite</source>
+            <translation>Favorito</translation>
+        </message>
+        <message>
+            <source>Ignore Packet</source>
+            <translation>Ignorar paquete</translation>
+        </message>
+        <message>
+            <source>Edit Comment…</source>
+            <translation>Editar comentario…</translation>
+        </message>
+        <message>
+            <source>Packet Comment</source>
+            <translation>Comentario del paquete</translation>
+        </message>
+        <message>
+            <source>Comment</source>
+            <translation>Comentario</translation>
+        </message>
+        <message>
+            <source>Summary</source>
+            <translation>Resumen</translation>
+        </message>
+        <message>
+            <source>The selected frame has no mapped payload.</source>
+            <translation>La trama seleccionada no tiene una carga útil delimitada.</translation>
+        </message>
+        <message>
+            <source>Conversations</source>
+            <translation>Conversaciones</translation>
+        </message>
+        <message>
+            <source>No TCP or UDP conversations in this capture.</source>
+            <translation>La captura no contiene conversaciones TCP o UDP.</translation>
+        </message>
+        <message>
+            <source>Protocols</source>
+            <translation>Protocolos</translation>
+        </message>
+        <message>
+            <source>Endpoints</source>
+            <translation>Extremos</translation>
+        </message>
+        <message>
+            <source>Timeline</source>
+            <translation>Cronología</translation>
+        </message>
+        <message>
+            <source>Export Conversations</source>
+            <translation>Exportar conversaciones</translation>
+        </message>
+        <message>
+            <source>Validation</source>
+            <translation>Validación</translation>
+        </message>
+        <message>
+            <source>Cryptographic integrity was not assessed.</source>
+            <translation>No se evaluó la integridad criptográfica.</translation>
+        </message>
+        <message>
+            <source>Replace the current protocol definition?</source>
+            <translation>¿Sustituir la definición del protocolo actual?</translation>
+        </message>
+        <message>
+            <source>Select one or more sample frames.</source>
+            <translation>Selecciona una o más tramas de muestra.</translation>
+        </message>
+        <message>
+            <source>Select at most 1,024 samples per test.</source>
+            <translation>Selecciona como máximo 1024 muestras por prueba.</translation>
+        </message>
+        <message>
+            <source>Simulation complete. %1 total matches.</source>
+            <translation>Simulación completada. %1 coincidencias en total.</translation>
+        </message>
+        <message>
+            <source>Rule totals</source>
+            <translation>Totales por regla</translation>
+        </message>
+        <message>
+            <source>Matches (first 10,000)</source>
+            <translation>Coincidencias (primeras 10 000)</translation>
+        </message>
+        <message>
+            <source>Select an offline sample packet.</source>
+            <translation>Selecciona un paquete de muestra de la captura guardada.</translation>
+        </message>
+        <message>
+            <source>Run Python source</source>
+            <translation>Ejecutar código de Python</translation>
+        </message>
+        <message>
+            <source>Run this source with your user permissions in a separate process?</source>
+            <translation>¿Ejecutar este código con tus permisos de usuario en un proceso separado?</translation>
+        </message>
+        <message>
+            <source>Completed</source>
+            <translation>Completado</translation>
+        </message>
+        <message>
+            <source>Execution failed</source>
+            <translation>Error de ejecución</translation>
+        </message>
+        <message>
+            <source>Save Session</source>
+            <translation>Guardar sesión</translation>
+        </message>
+        <message>
+            <source>Session saved</source>
+            <translation>Sesión guardada</translation>
+        </message>
+        <message>
+            <source>Preferences</source>
+            <translation>Preferencias</translation>
+        </message>
+        <message>
+            <source>System</source>
+            <translation>Sistema</translation>
+        </message>
+        <message>
+            <source>Light</source>
+            <translation>Claro</translation>
+        </message>
+        <message>
+            <source>Dark</source>
+            <translation>Oscuro</translation>
+        </message>
+        <message>
+            <source>Disabled</source>
+            <translation>Desactivada</translation>
+        </message>
+        <message>
+            <source>Theme</source>
+            <translation>Tema</translation>
+        </message>
+        <message>
+            <source>Font size (pt)</source>
+            <translation>Tamaño de fuente (pt)</translation>
+        </message>
+        <message>
+            <source>Language (after restart)</source>
+            <translation>Idioma (requiere reinicio)</translation>
+        </message>
+        <message>
+            <source>Recovery interval (minutes)</source>
+            <translation>Intervalo de recuperación (minutos)</translation>
+        </message>
+        <message>
+            <source>Active interception is unavailable. Passive capture uses dumpcap; offline edits and rule results stay in the workspace.</source>
+            <translation>La interceptación activa no está disponible. La captura pasiva usa dumpcap. Las ediciones y los resultados de reglas quedan en el espacio de trabajo.</translation>
+        </message>
+        <message>
+            <source>Diagnostics</source>
+            <translation>Diagnóstico</translation>
+        </message>
+        <message>
+            <source>Redacted report</source>
+            <translation>Informe sin datos identificativos</translation>
+        </message>
+        <message>
+            <source>Copy</source>
+            <translation>Copiar</translation>
+        </message>
+        <message>
+            <source>Save Diagnostic Report</source>
+            <translation>Guardar informe de diagnóstico</translation>
+        </message>
+        <message>
+            <source>Export…</source>
+            <translation>Exportar…</translation>
+        </message>
+        <message>
+            <source>Waiting for the current write to finish.</source>
+            <translation>Esperando a que termine el guardado.</translation>
+        </message>
+        <message>
+            <source>No TCP conversation is available.</source>
+            <translation>No hay ninguna conversación TCP disponible.</translation>
+        </message>
+        <message>
+            <source>Follow TCP Direction…</source>
+            <translation>Seguir una dirección TCP…</translation>
+        </message>
+        <message>
+            <source>Select direction</source>
+            <translation>Seleccionar dirección</translation>
+        </message>
+        <message>
+            <source>TCP stream preview</source>
+            <translation>Vista previa del flujo TCP</translation>
+        </message>
+        <message>
+            <source>Stream summary</source>
+            <translation>Resumen del flujo</translation>
+        </message>
+        <message>
+            <source>Stream bytes</source>
+            <translation>Bytes del flujo</translation>
+        </message>
+        <message>
+            <source>Changes</source>
+            <translation>Cambios</translation>
+        </message>
+        <message>
+            <source>Compare Original and Working Copy</source>
+            <translation>Comparar original y copia de trabajo</translation>
+        </message>
+        <message>
+            <source>No bytes were changed.</source>
+            <translation>No se modificaron bytes.</translation>
+        </message>
+        <message>
+            <source>Edit history</source>
+            <translation>Historial de cambios</translation>
+        </message>
+        <message>
+            <source>Frame limit for new workspaces</source>
+            <translation>Límite de tramas para nuevos espacios de trabajo</translation>
+        </message>
+        <message>
+            <source>Workspace storage limit (MiB)</source>
+            <translation>Límite de almacenamiento del espacio de trabajo (MiB)</translation>
+        </message>
+        <message>
+            <source>Original frame buffer in memory (MiB)</source>
+            <translation>Búfer de tramas originales en memoria (MiB)</translation>
+        </message>
+        <message>
+            <source>Working copy memory limit (MiB)</source>
+            <translation>Límite de memoria de las copias de trabajo (MiB)</translation>
+        </message>
+        <message>
+            <source>Use temporary disk storage from the start</source>
+            <translation>Usar almacenamiento temporal en disco desde el inicio</translation>
+        </message>
+    </context>
+</TS>

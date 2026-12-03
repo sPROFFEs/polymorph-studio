@@ -1,0 +1,20 @@
+# Roadmap
+
+The implementation targets the sPROFFEs/polymorph-studio fork. A phase's status records the delivered entry points and their verification.
+
+| Phase | Status | Verified behavior and remaining work |
+| --- | --- | --- |
+| 1. Audit and foundations | Implemented | Upstream issues and module audit recorded. Bounded legacy layout parsing, inert classic function imports, fixed masks and instance-owned frame buffers have regression coverage. Package source metadata uses the checked-in GPLv2 license. |
+| 2. Desktop | Implemented | Native Qt workspace, nine menus, compact toolbar, docks, preferences, persisted layout and Spanish UI labels. Offscreen startup and Linux X11 startup verified. The reference articles and backend messages are initially in English. |
+| 3. Capture and dissection | Offline verified; live permissions pending | PCAP/PCAPNG round-trips, offsets, filters, marking, read/export and TShark PDML verified. Dumpcap enumeration and helper cleanup verified. The current Linux user's loopback capture fails at the OS permission check. Multi-interface live capture and Npcap need verification on a configured host. |
+| 4. Editing and protocols | Implemented for supported layouts | Tested immutable originals, typed edits, bitmasks, undo/restore, checksum validation, custom dynamic definitions and classic layout conversion. General resizing, arbitrary transport rewriting and unknown link-type decoding are outside the current editor. |
+| 5. Rules and interception | Offline rules implemented | Visual conditions and groups, priority, activation, JSON exchange and capture simulation. The legacy active interception and ARP redirection entry points report unavailability. NFQUEUE and WinDivert sessions, reinjection and firewall automation are unavailable in this build. |
+| 6. Analysis and sessions | Implemented within documented limits | Payload representations, TCP/UDP statistics, bounded TCP-direction preview, Python sample worker, SQLite sessions, migration and opt-in recovery. The offline encyclopedia covers the requested protocol set. Full IP fragment reassembly and encrypted payload decoding are unavailable. |
+| 7. Distribution | Linux verified locally; publication pending | Native workflows and tag validation implemented. Linux frozen launcher, sample capture import and frozen Python worker checked locally. Windows runs on a separate native runner and has yet to be verified. Public binaries require a documented compatible license basis and distribution materials for the Qt bundle. Standalone Windows installer, AppImage and signing remain pending. |
+
+## Verification
+
+- Tests use deterministic PCAP/PCAPNG frames, temporary SQLite files and local helper processes. The suite passed on local Linux with Python 3.11 and 3.13 and TShark 4.4.19.
+- Ruff, progressive mypy, actionlint, Qt headless launch and Linux X11 launch passed. The desktop screenshot was captured from the running app with a real, reproducible PCAPNG fixture.
+- Capture backend throughput and permission-sensitive behavior across deployed interfaces are not yet benchmarked. New workspaces default to 100,000 frames and 192 MiB of packet data plus working copies. The storage and memory budgets are configurable. Original frames can spill to a private temporary file.
+- Future enhancements include richer display-filter completion, byte-aligned reassembly mappings, aggregate grouping inside the packet table, and richer comparison reports. Current TCP previews preserve gaps, report overlaps and retain the original capture independently.
