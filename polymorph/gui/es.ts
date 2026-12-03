@@ -53,6 +53,49 @@
         </message>
     </context>
     <context>
+        <name>ConditionDialog</name>
+        <message>
+            <source>Edit condition</source>
+            <translation>Editar condición</translation>
+        </message>
+        <message>
+            <source>Add condition</source>
+            <translation>Añadir condición</translation>
+        </message>
+        <message>
+            <source>Text</source>
+            <translation>Texto</translation>
+        </message>
+        <message>
+            <source>Integer</source>
+            <translation>Entero</translation>
+        </message>
+        <message>
+            <source>Field</source>
+            <translation>Campo</translation>
+        </message>
+        <message>
+            <source>Value type</source>
+            <translation>Tipo de valor</translation>
+        </message>
+        <message>
+            <source>Operator</source>
+            <translation>Operador</translation>
+        </message>
+        <message>
+            <source>Value</source>
+            <translation>Valor</translation>
+        </message>
+        <message>
+            <source>Enter a field identifier of at most 256 characters.</source>
+            <translation>Introduce un identificador de campo de hasta 256 caracteres.</translation>
+        </message>
+        <message>
+            <source>Enter a valid integer.</source>
+            <translation>Introduce un entero válido.</translation>
+        </message>
+    </context>
+    <context>
         <name>ConversationModel</name>
         <message>
             <source>Protocol</source>
@@ -225,32 +268,8 @@
             <translation>Selecciona una regla o un grupo de condiciones.</translation>
         </message>
         <message>
-            <source>Add condition group</source>
-            <translation>Añadir grupo de condiciones</translation>
-        </message>
-        <message>
             <source>Match</source>
             <translation>Coincidir</translation>
-        </message>
-        <message>
-            <source>Add condition</source>
-            <translation>Añadir condición</translation>
-        </message>
-        <message>
-            <source>Field</source>
-            <translation>Campo</translation>
-        </message>
-        <message>
-            <source>Operator</source>
-            <translation>Operador</translation>
-        </message>
-        <message>
-            <source>Value type</source>
-            <translation>Tipo de valor</translation>
-        </message>
-        <message>
-            <source>Value</source>
-            <translation>Valor</translation>
         </message>
         <message>
             <source>Import definition</source>
@@ -307,6 +326,30 @@
         <message>
             <source>The selected item is already at the edge of its list.</source>
             <translation>El elemento seleccionado ya está en un extremo de la lista.</translation>
+        </message>
+        <message>
+            <source>Rule actions</source>
+            <translation>Acciones de regla</translation>
+        </message>
+        <message>
+            <source>Edit, duplicate or toggle the selected rule</source>
+            <translation>Editar, duplicar o cambiar el estado de la regla seleccionada</translation>
+        </message>
+        <message>
+            <source>Edit rule</source>
+            <translation>Editar regla</translation>
+        </message>
+        <message>
+            <source>All conditions (AND)</source>
+            <translation>Todas las condiciones (AND)</translation>
+        </message>
+        <message>
+            <source>Any condition (OR)</source>
+            <translation>Cualquier condición (OR)</translation>
+        </message>
+        <message>
+            <source>Enter a rule name.</source>
+            <translation>Introduce un nombre para la regla.</translation>
         </message>
     </context>
     <context>

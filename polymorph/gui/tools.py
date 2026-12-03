@@ -44,6 +44,7 @@ from polymorph.core.functions import validate_source
 from polymorph.core.rules import compile_rules
 from polymorph.core.templates import ProtocolTemplate, import_classic, update_field_references
 from polymorph.gui.protocol_editor import ProtocolFieldDialog
+from polymorph.gui.rule_editor import ConditionDialog
 
 ROLE = Qt.ItemDataRole.UserRole
 MAX_TEXT = 1024 * 1024
@@ -124,8 +125,17 @@ class DefinitionPanel(QWidget):
             self.button(actions, self.tr("Rule…"), self.add_rule)
             self.button(actions, self.tr("Group"), self.add_group)
             self.button(actions, self.tr("Condition…"), self.add_condition)
-            self.button(actions, self.tr("Duplicate"), self.duplicate)
-            self.button(actions, self.tr("Enable / disable"), self.toggle)
+            layout_menu = QToolButton()
+            layout_menu.setText(self.tr("Rule actions"))
+            layout_menu.setToolTip(self.tr("Edit, duplicate or toggle the selected rule"))
+            layout_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            menu = QMenu(layout_menu)
+            menu.addAction(self.tr("Edit selected item…"), self.edit_rule_item)
+            menu.addAction(self.tr("Duplicate"), self.duplicate)
+            menu.addAction(self.tr("Enable / disable"), self.toggle)
+            layout_menu.setMenu(menu)
+            actions.addWidget(layout_menu)
+            self.tree.itemDoubleClicked.connect(lambda _item, _column: self.edit_rule_item())
         self.button(actions, self.tr("Remove"), self.remove)
         layout.addLayout(actions)
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -205,7 +215,9 @@ class DefinitionPanel(QWidget):
     def add_condition_nodes(self, item, path, condition):
         key = next((key for key in ("all", "any") if key in condition), None)
         if key:
-            group = self.node(item, path, key.upper(), self.tr("Condition group"))
+            group = self.node(
+                item, path, "AND" if key == "all" else "OR", self.tr("Condition group")
+            )
             for i, child in enumerate(condition[key]):
                 self.add_condition_nodes(group, [*path, key, i], child)
         else:
@@ -373,27 +385,69 @@ class DefinitionPanel(QWidget):
 
         self.mutate(move, [*path[:-1], target])
 
-    def add_rule(self):
+    def rule_form(self, existing=None):
         dialog = QDialog(self)
-        dialog.setWindowTitle(self.tr("Add rule"))
+        dialog.setWindowTitle(self.tr("Add rule") if existing is None else self.tr("Edit rule"))
+        seed = existing or {}
         form = QFormLayout(dialog)
-        name = QLineEdit()
+        name = QLineEdit(seed.get("name", ""))
+        name.setMaxLength(128)
         priority = QSpinBox()
         priority.setRange(-(1 << 31), (1 << 31) - 1)
+        priority.setValue(seed.get("priority", 0))
         enabled = QCheckBox()
-        enabled.setChecked(True)
+        enabled.setChecked(seed.get("enabled", True))
         form.addRow(self.tr("Name"), name)
         form.addRow(self.tr("Priority"), priority)
         form.addRow(self.tr("Enabled"), enabled)
         self.dialog_buttons(dialog, form)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            rule = dict(
-                name=name.text(),
-                priority=priority.value(),
-                enabled=enabled.isChecked(),
-                match={"all": [{"field": "ip", "op": "exists"}]},
+            if not name.text().strip():
+                self.result.setText(self.tr("Enter a rule name."))
+                return None
+            return dict(
+                name=name.text().strip(), priority=priority.value(), enabled=enabled.isChecked()
             )
+        return None
+
+    def add_rule(self):
+        attributes = self.rule_form()
+        if attributes is None:
+            return
+        condition = self.condition_form()
+        if condition is not None:
+            rule = dict(attributes, match={"all": [condition]})
             self.mutate(lambda document: document["rules"].append(rule))
+
+    def edit_rule_item(self):
+        path = self.selected_path()
+        if not path:
+            return
+        try:
+            item = self.at(self.document(), path)
+        except (ValueError, KeyError, TypeError) as error:
+            self.result.setText(str(error))
+            return
+        if len(path) == 2:
+            attributes = self.rule_form(item)
+            if attributes is not None:
+                self.mutate(lambda document: self.at(document, path).update(attributes))
+            return
+        group = next((key for key in ("all", "any") if key in item), None)
+        if group is not None:
+            new_group = self.choose_group(group)
+            if new_group is not None and new_group != group:
+                self.replace_condition(path, {new_group: item[group]})
+            return
+        condition = self.condition_form(item)
+        if condition is not None:
+            self.replace_condition(path, condition)
+
+    def replace_condition(self, path, condition):
+        def replace(document):
+            self.at(document, path[:-1])[path[-1]] = condition
+
+        self.mutate(replace, path)
 
     def dialog_buttons(self, dialog, form):
         buttons = QDialogButtonBox(
@@ -424,57 +478,39 @@ class DefinitionPanel(QWidget):
 
         self.mutate(add)
 
-    def add_group(self):
-        group, ok = QInputDialog.getItem(
-            self, self.tr("Add condition group"), self.tr("Match"), ["all", "any"], 0, False
+    def choose_group(self, current="all"):
+        choices = [self.tr("All conditions (AND)"), self.tr("Any condition (OR)")]
+        value, ok = QInputDialog.getItem(
+            self,
+            self.tr("Condition group"),
+            self.tr("Match"),
+            choices,
+            int(current == "any"),
+            False,
         )
-        if ok:
-            self.append_condition({group: [{"field": "tcp", "op": "exists"}]})
+        return ("all", "any")[choices.index(value)] if ok else None
+
+    def add_group(self):
+        if not self.selected_path():
+            self.result.setText(self.tr("Select a rule or condition group."))
+            return
+        group = self.choose_group()
+        if group is None:
+            return
+        condition = self.condition_form()
+        if condition is not None:
+            self.append_condition({group: [condition]})
+
+    def condition_form(self, existing=None):
+        dialog = ConditionDialog(self, existing)
+        return dialog.condition if dialog.exec() == QDialog.DialogCode.Accepted else None
 
     def add_condition(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle(self.tr("Add condition"))
-        form = QFormLayout(dialog)
-        field = QComboBox()
-        field.setEditable(True)
-        field.addItems(
-            [
-                "ip",
-                "ip.src",
-                "ip.dst",
-                "ipv6",
-                "ipv6.src",
-                "ipv6.dst",
-                "tcp",
-                "tcp.srcport",
-                "tcp.dstport",
-                "udp",
-                "udp.srcport",
-                "udp.dstport",
-                "data",
-            ]
-        )
-        operation, kind, value = QComboBox(), QComboBox(), QLineEdit()
-        operation.addItems(["exists", "eq", "ne", "gt", "ge", "lt", "le", "contains"])
-        kind.addItems(["Text", "Integer"])
-        for label, widget in (
-            (self.tr("Field"), field),
-            (self.tr("Operator"), operation),
-            (self.tr("Value type"), kind),
-            (self.tr("Value"), value),
-        ):
-            form.addRow(label, widget)
-        self.dialog_buttons(dialog, form)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            condition = {"field": field.currentText(), "op": operation.currentText()}
-            if operation.currentText() != "exists":
-                try:
-                    condition["value"] = (
-                        int(value.text(), 0) if kind.currentIndex() else value.text()
-                    )
-                except ValueError as error:
-                    self.result.setText(str(error))
-                    return
+        if not self.selected_path():
+            self.result.setText(self.tr("Select a rule or condition group."))
+            return
+        condition = self.condition_form()
+        if condition is not None:
             self.append_condition(condition)
 
     def duplicate(self):

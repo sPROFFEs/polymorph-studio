@@ -226,3 +226,57 @@ def test_protocol_comparison_navigates_to_the_selected_frame_offset(tmp_path, ca
     drain(app, lambda: "save" not in window.pending_jobs)
     assert project.is_file()
     window.close()
+
+
+def test_rule_builder_edits_conditions_and_switches_group_operator(monkeypatch):
+    from PySide6.QtCore import QTimer
+
+    from polymorph.core.rules import compile_rules
+    from polymorph.gui.rule_editor import ConditionDialog
+    from polymorph.gui.tools import DefinitionPanel
+
+    app = QApplication.instance() or QApplication([])
+    panel = DefinitionPanel("rules")
+    panel.set_document(
+        {
+            "version": 1,
+            "rules": [
+                {
+                    "name": "TCP sample",
+                    "match": {
+                        "all": [
+                            {"field": "ip", "op": "exists"},
+                            {"field": "tcp.dstport", "op": "eq", "value": 443},
+                        ]
+                    },
+                }
+            ],
+        }
+    )
+    panel.set_selected_path(["rules", 0, "match", "all", 1])
+
+    def edit():
+        dialog = QApplication.activeModalWidget()
+        assert isinstance(dialog, ConditionDialog)
+        assert dialog.operation.findText("contains") == -1
+        dialog.operation.setCurrentText("ge")
+        dialog.value.setText("08000")
+        dialog.accept()
+
+    QTimer.singleShot(0, edit)
+    panel.edit_rule_item()
+    rule = compile_rules(panel.source.toPlainText())[0]
+    assert rule.match({"ip": ["IPv4"], "tcp.dstport": [8000]})
+    assert not rule.match({"ip": ["IPv4"], "tcp.dstport": [443]})
+
+    panel.set_selected_path(["rules", 0, "match"])
+    monkeypatch.setattr(
+        "polymorph.gui.tools.QInputDialog.getItem",
+        lambda _parent, _title, _label, choices, *_args: (choices[1], True),
+    )
+    panel.edit_rule_item()
+    changed = panel.document()["rules"][0]["match"]
+    assert changed["any"][1]["value"] == 8000
+    assert compile_rules(panel.source.toPlainText())[0].match({"tcp.dstport": [8100]})
+    panel.close()
+    app.processEvents()
