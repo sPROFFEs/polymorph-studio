@@ -1314,7 +1314,13 @@ class Window(QMainWindow):
         rows = tuple((row.entry.frame, row.summary) for row in self.model.rows)
 
         def calculate():
-            flows = conversations(rows)
+            flows = tuple(
+                sorted(
+                    conversations(rows),
+                    key=lambda flow: flow.bytes_ab + flow.bytes_ba,
+                    reverse=True,
+                )
+            )
             protocols = Counter(summary.protocol for _frame, summary in rows)
             endpoints = Counter(
                 value
@@ -1428,7 +1434,9 @@ class Window(QMainWindow):
     def open_stream(self, source, destination):
         label = f"{endpoint_label(source)} → {endpoint_label(destination)}"
         revision = self.workspace_revision
-        frames = tuple(row.entry.frame for row in self.model.rows)
+        a, b = sorted((source, destination))
+        flow = ("TCP", a, b)
+        frames = tuple(row.entry.frame for row in self.model.rows if row.flow == flow)
 
         def show(result):
             if revision != self.workspace_revision:

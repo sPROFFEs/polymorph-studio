@@ -74,6 +74,8 @@ class ConversationModel(QAbstractTableModel):
                 shown_duration,
             )
             return values[index.column()]
+        if role == Qt.ItemDataRole.ToolTipRole and index.column() in (1, 2):
+            return endpoint_label(row.a if index.column() == 1 else row.b)
         if role == Qt.ItemDataRole.TextAlignmentRole and index.column() >= 3:
             return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         return None
@@ -93,14 +95,19 @@ class ConversationPanel(QWidget):
         self.table.setAccessibleName(self.tr("Conversation statistics"))
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
-        self.table.sortByColumn(5, Qt.SortOrder.DescendingOrder)
+        self.table.sortByColumn(-1, Qt.SortOrder.AscendingOrder)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         compact_table(self.table, 24)
         self.table.selectionModel().currentRowChanged.connect(self.refresh_controls)
         self.table.doubleClicked.connect(lambda _index: self.show_selected())
-        for column, width in enumerate((76, 158, 158, 101, 101, 98, 98, 105)):
-            self.table.setColumnWidth(column, width)
+        header = self.table.horizontalHeader()
+        header.setSectionsMovable(True)
+        for column, minimum in enumerate((76, 186, 186, 105, 105, 98, 98, 105)):
+            label = self.model.headerData(column, Qt.Orientation.Horizontal)
+            self.table.setColumnWidth(
+                column, max(minimum, header.fontMetrics().horizontalAdvance(label) + 32)
+            )
         self.show_button = QPushButton(self.tr("Show packets"))
         self.show_button.setToolTip(self.tr("Filter the packet table to this conversation"))
         self.show_button.clicked.connect(self.show_selected)
