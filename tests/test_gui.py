@@ -125,3 +125,104 @@ def test_completion_preserves_expression_and_cursor():
     assert completer.splitPath(text) == ["tcp.dst"]
     assert completer.pathFromIndex(completer.model().index(0, 0)) == "ip.src && tcp.dstport == 443"
     app.processEvents()
+
+
+def test_protocol_field_form_renames_dependencies_and_rejects_bad_order():
+    from PySide6.QtCore import QTimer
+
+    from polymorph.gui.protocol_editor import ProtocolFieldDialog
+    from polymorph.gui.tools import DefinitionPanel
+
+    app = QApplication.instance() or QApplication([])
+    panel = DefinitionPanel("protocol")
+    panel.set_document(
+        {
+            "version": 1,
+            "name": "Length",
+            "layers": [
+                {
+                    "name": "Fields",
+                    "fields": [
+                        {"name": "length", "offset": 0, "size": 1, "type": "uint"},
+                        {"name": "body", "offset": 1, "size": "length"},
+                    ],
+                }
+            ],
+        }
+    )
+    selected = panel.tree.topLevelItem(0).child(0)
+    panel.tree.setCurrentItem(selected)
+
+    def rename():
+        dialog = QApplication.activeModalWidget()
+        assert isinstance(dialog, ProtocolFieldDialog)
+        dialog.name.setText("body_length")
+        dialog.accept()
+
+    QTimer.singleShot(0, rename)
+    panel.edit_protocol_item()
+    first, second = panel.document()["layers"][0]["fields"]
+    assert first["name"] == second["size"] == "body_length"
+    assert panel.selected_path() == ["layers", 0, "fields", 0]
+    panel.move_protocol_item(1)
+    assert panel.document()["layers"][0]["fields"][0]["name"] == "body_length"
+    assert "declared integer" in panel.result.text()
+    panel.close()
+    app.processEvents()
+
+
+def test_protocol_comparison_navigates_to_the_selected_frame_offset(tmp_path, capture, monkeypatch):
+    import json
+
+    from PySide6.QtCore import QItemSelectionModel
+
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = Window(settings)
+    window.show()
+    assert window.open_path(capture)
+    drain(app, lambda: window.model.rowCount() == 4 and window.selected_frame is not None)
+    window.protocol.set_document(
+        {
+            "version": 1,
+            "name": "Tagged UDP",
+            "layers": [
+                {
+                    "name": "Headers",
+                    "fields": [
+                        {"name": "ihl", "offset": 18, "size": 1, "type": "uint", "mask": 15},
+                        {"name": "udp_source", "offset": "18 + ihl * 4", "size": 2, "type": "uint"},
+                    ],
+                }
+            ],
+        }
+    )
+    select = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+    window.packets.selectionModel().select(window.proxy.index(3, 0), select)
+    window.test_template(window.protocol.source.toPlainText())
+    drain(app, lambda: window.protocol_samples.comparison is not None)
+    report = window.protocol_samples.comparison
+    assert report.reference_number == 1
+    assert report.fields[1].first_offset == 38 and report.fields[1].last_offset == 42
+    window.protocol_samples.sample.setCurrentIndex(window.protocol_samples.sample.findData(4))
+    window.protocol_samples.request("udp_source")
+    drain(app, lambda: window.active_field is not None and window.active_field.name == "udp_source")
+    assert window.selected_frame.number == 4
+    assert window.bytes.selected_span() == Span(38, 2)
+
+    destination = tmp_path / "comparison.json"
+    monkeypatch.setattr(
+        "polymorph.gui.window.QFileDialog.getSaveFileName", lambda *_args: (str(destination), "")
+    )
+    window.protocol_samples.export.click()
+    drain(app, destination.is_file)
+    exported = json.loads(destination.read_text())
+    assert exported["definition"]["name"] == "Tagged UDP"
+    assert exported["valid_samples"] == 2
+    assert exported["fields"][1]["reference"]["start"] == 42
+
+    project = tmp_path / "work.polymorph"
+    window.write_session(project, False)
+    drain(app, lambda: "save" not in window.pending_jobs)
+    assert project.is_file()
+    window.close()

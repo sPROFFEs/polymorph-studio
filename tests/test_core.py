@@ -302,3 +302,104 @@ def test_workspace_spool_isolation_and_limits(frames):
     with pytest.raises(WorkspaceLimitError, match="Working copy"):
         limits.check(2, 100, 1)
     assert first.load() == frames[0]
+
+
+def test_protocol_samples_distinguish_moving_fields_and_missing_bytes():
+    from polymorph.core.sample_layout import compare_layout
+
+    template = ProtocolTemplate.from_json(
+        json.dumps(
+            {
+                "version": 1,
+                "name": "Sized field",
+                "layers": [
+                    {
+                        "name": "Private",
+                        "fields": [
+                            {"name": "size", "offset": 0, "size": 1, "type": "uint"},
+                            {"name": "body", "offset": 1, "size": "size"},
+                            {
+                                "name": "flag",
+                                "offset": "1 + size",
+                                "size": 1,
+                                "type": "uint",
+                                "mask": 1,
+                            },
+                        ],
+                    }
+                ],
+            }
+        )
+    )
+    data = [(7, b"\x02ab\x80"), (12, b"\x03aXc\x40"), (15, b"\x04x")]
+    report = compare_layout(
+        template, (Frame(number, None, 1, len(payload), payload) for number, payload in data)
+    )
+    assert report.valid_samples == 2 and report.reference_number == 7
+    assert report.samples[-1].error and "body" in report.samples[-1].error
+    size, body, flag = report.fields
+    assert size.value_changed and not size.first_offset
+    assert (body.min_size, body.max_size) == (2, 3)
+    assert (flag.first_offset, flag.last_offset) == (3, 4)
+    assert flag.bytes_changed and not flag.value_changed
+    assert [(region.span.start, region.span.size, region.status) for region in report.regions] == [
+        (0, 1, "different"),
+        (1, 1, "same"),
+        (2, 2, "different"),
+        (4, 1, "missing"),
+    ]
+
+
+def test_protocol_preview_clips_values_and_keeps_distinct_layers():
+    from polymorph.core.sample_layout import REGION_LIMIT, compare_layout
+
+    definition = ProtocolTemplate.from_json(
+        json.dumps(
+            {
+                "version": 1,
+                "name": "Repeated layers",
+                "layers": [
+                    {"name": "Tag", "fields": [{"name": "header", "offset": 0, "size": 1}]},
+                    {
+                        "name": "Tag",
+                        "fields": [
+                            {"name": "body", "offset": 1, "size": REGION_LIMIT, "type": "text"}
+                        ],
+                    },
+                ],
+            }
+        )
+    )
+    data = b"\x00" + "é".encode() + b"x" * (REGION_LIMIT - 2)
+    result = definition.apply(data, preview_bytes=1)
+    assert [layer.label for layer in result] == ["Tag", "Tag"]
+    assert result[1].children[0].value == " …"
+    assert result[1].children[0].span == Span(1, REGION_LIMIT)
+    with pytest.raises(ValueError, match="body"):
+        definition.apply(data[:-1] + b"\xff", preview_bytes=1)
+    report = compare_layout(definition, (Frame(1, None, 1, len(data), data),))
+    assert report.covered_bytes == REGION_LIMIT and report.clipped
+    assert report.regions[0].status == "reference"
+
+
+def test_rename_updates_exact_integer_references():
+    from polymorph.core.templates import update_field_references
+
+    document = {
+        "version": 1,
+        "name": "Length",
+        "layers": [
+            {
+                "name": "Fields",
+                "fields": [
+                    {"name": "new_length", "offset": 0, "size": 1, "type": "uint"},
+                    {"name": "length_suffix", "offset": 1, "size": 1, "type": "uint"},
+                    {"name": "data", "offset": "1 + this.length", "size": "length_suffix"},
+                ],
+            }
+        ],
+    }
+    update_field_references(document, "length", "new_length")
+    assert document["layers"][0]["fields"][2]["size"] == "length_suffix"
+    fields = ProtocolTemplate.from_json(json.dumps(document)).apply(b"\x01\x01X")
+    assert fields[0].children[-1].span == Span(2, 1)

@@ -213,38 +213,6 @@
             <translation>Selecciona una capa en la definición.</translation>
         </message>
         <message>
-            <source>Add protocol field</source>
-            <translation>Añadir campo del protocolo</translation>
-        </message>
-        <message>
-            <source>Identifier</source>
-            <translation>Identificador</translation>
-        </message>
-        <message>
-            <source>Offset or expression</source>
-            <translation>Desplazamiento o expresión</translation>
-        </message>
-        <message>
-            <source>Size or expression</source>
-            <translation>Tamaño o expresión</translation>
-        </message>
-        <message>
-            <source>Type</source>
-            <translation>Tipo</translation>
-        </message>
-        <message>
-            <source>Endianness</source>
-            <translation>Orden de bytes</translation>
-        </message>
-        <message>
-            <source>Mask</source>
-            <translation>Máscara</translation>
-        </message>
-        <message>
-            <source>Enumeration (JSON object)</source>
-            <translation>Enumeración (objeto JSON)</translation>
-        </message>
-        <message>
             <source>Add rule</source>
             <translation>Añadir regla</translation>
         </message>
@@ -295,6 +263,50 @@
         <message>
             <source>Classic layout imported. Python function records were skipped.</source>
             <translation>Se importó el diseño clásico. Se omitieron las funciones de Python.</translation>
+        </message>
+        <message>
+            <source>Layout</source>
+            <translation>Diseño</translation>
+        </message>
+        <message>
+            <source>Edit or reorder items in the protocol layout</source>
+            <translation>Editar o reordenar elementos del diseño de protocolo</translation>
+        </message>
+        <message>
+            <source>Rename protocol…</source>
+            <translation>Cambiar nombre del protocolo…</translation>
+        </message>
+        <message>
+            <source>Edit selected item…</source>
+            <translation>Editar elemento seleccionado…</translation>
+        </message>
+        <message>
+            <source>Duplicate field…</source>
+            <translation>Duplicar campo…</translation>
+        </message>
+        <message>
+            <source>Move up</source>
+            <translation>Mover arriba</translation>
+        </message>
+        <message>
+            <source>Move down</source>
+            <translation>Mover abajo</translation>
+        </message>
+        <message>
+            <source>Rename protocol</source>
+            <translation>Cambiar nombre del protocolo</translation>
+        </message>
+        <message>
+            <source>Protocol name</source>
+            <translation>Nombre del protocolo</translation>
+        </message>
+        <message>
+            <source>Rename layer</source>
+            <translation>Cambiar nombre de la capa</translation>
+        </message>
+        <message>
+            <source>The selected item is already at the edge of its list.</source>
+            <translation>El elemento seleccionado ya está en un extremo de la lista.</translation>
         </message>
     </context>
     <context>
@@ -454,6 +466,212 @@
         <message>
             <source>Protocol help</source>
             <translation>Ayuda del protocolo</translation>
+        </message>
+    </context>
+    <context>
+        <name>ProtocolFieldDialog</name>
+        <message>
+            <source>Edit protocol field</source>
+            <translation>Editar campo del protocolo</translation>
+        </message>
+        <message>
+            <source>Add protocol field</source>
+            <translation>Añadir campo del protocolo</translation>
+        </message>
+        <message>
+            <source>Big-endian</source>
+            <translation>Orden big-endian</translation>
+        </message>
+        <message>
+            <source>Little-endian</source>
+            <translation>Orden little-endian</translation>
+        </message>
+        <message>
+            <source>Identifier</source>
+            <translation>Identificador</translation>
+        </message>
+        <message>
+            <source>Offset or expression</source>
+            <translation>Desplazamiento o expresión</translation>
+        </message>
+        <message>
+            <source>Size or expression</source>
+            <translation>Tamaño o expresión</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>Tipo</translation>
+        </message>
+        <message>
+            <source>Endianness</source>
+            <translation>Orden de bytes</translation>
+        </message>
+        <message>
+            <source>Mask</source>
+            <translation>Máscara</translation>
+        </message>
+        <message>
+            <source>Enumeration (JSON object)</source>
+            <translation>Enumeración (objeto JSON)</translation>
+        </message>
+        <message>
+            <source>None</source>
+            <translation>Ninguno</translation>
+        </message>
+        <message>
+            <source>Earlier integer fields</source>
+            <translation>Campos enteros anteriores</translation>
+        </message>
+    </context>
+    <context>
+        <name>ProtocolSamplesPanel</name>
+        <message>
+            <source>Sample frame to inspect</source>
+            <translation>Trama de muestra que se va a inspeccionar</translation>
+        </message>
+        <message>
+            <source>Target frame for field and byte-range navigation</source>
+            <translation>Trama de destino para navegar por campos y rangos de bytes</translation>
+        </message>
+        <message>
+            <source>Inspect frame</source>
+            <translation>Inspeccionar trama</translation>
+        </message>
+        <message>
+            <source>Open the selected sample in the packet inspector</source>
+            <translation>Abrir la muestra seleccionada en el inspector de paquetes</translation>
+        </message>
+        <message>
+            <source>Export comparison…</source>
+            <translation>Exportar comparación…</translation>
+        </message>
+        <message>
+            <source>Save validation, field variation and byte regions as JSON</source>
+            <translation>Guardar validaciones, variaciones de campos y regiones de bytes en JSON</translation>
+        </message>
+        <message>
+            <source>Samples</source>
+            <translation>Muestras</translation>
+        </message>
+        <message>
+            <source>Number</source>
+            <translation>Número</translation>
+        </message>
+        <message>
+            <source>Captured bytes</source>
+            <translation>Bytes capturados</translation>
+        </message>
+        <message>
+            <source>Validation</source>
+            <translation>Validación</translation>
+        </message>
+        <message>
+            <source>Field variation</source>
+            <translation>Variación de campos</translation>
+        </message>
+        <message>
+            <source>Field</source>
+            <translation>Campo</translation>
+        </message>
+        <message>
+            <source>Layer</source>
+            <translation>Capa</translation>
+        </message>
+        <message>
+            <source>Offsets</source>
+            <translation>Desplazamientos</translation>
+        </message>
+        <message>
+            <source>Sizes (B)</source>
+            <translation>Tamaños (B)</translation>
+        </message>
+        <message>
+            <source>Variation</source>
+            <translation>Variación</translation>
+        </message>
+        <message>
+            <source>Byte regions</source>
+            <translation>Regiones de bytes</translation>
+        </message>
+        <message>
+            <source>Start</source>
+            <translation>Inicio</translation>
+        </message>
+        <message>
+            <source>End (exclusive)</source>
+            <translation>Fin (exclusivo)</translation>
+        </message>
+        <message>
+            <source>Length</source>
+            <translation>Longitud</translation>
+        </message>
+        <message>
+            <source>Status</source>
+            <translation>Estado</translation>
+        </message>
+        <message>
+            <source>Select capture rows and run Test samples in Protocol Builder.</source>
+            <translation>Selecciona tramas y ejecuta Probar muestras en el Diseñador de protocolos.</translation>
+        </message>
+        <message>
+            <source>Frame %1</source>
+            <translation>Trama %1</translation>
+        </message>
+        <message>
+            <source>Invalid layout</source>
+            <translation>Diseño no válido</translation>
+        </message>
+        <message>
+            <source>%1 of %2 layouts valid</source>
+            <translation>%1 de %2 diseños válidos</translation>
+        </message>
+        <message>
+            <source>Reference frame %1</source>
+            <translation>Trama de referencia %1</translation>
+        </message>
+        <message>
+            <source>Byte regions cover the first %1 bytes</source>
+            <translation>Las regiones abarcan los primeros %1 bytes</translation>
+        </message>
+        <message>
+            <source>Valid</source>
+            <translation>Válido</translation>
+        </message>
+        <message>
+            <source>Offset moves</source>
+            <translation>El desplazamiento cambia</translation>
+        </message>
+        <message>
+            <source>Size changes</source>
+            <translation>El tamaño cambia</translation>
+        </message>
+        <message>
+            <source>Value changes</source>
+            <translation>El valor cambia</translation>
+        </message>
+        <message>
+            <source>Raw bytes change</source>
+            <translation>Los bytes originales cambian</translation>
+        </message>
+        <message>
+            <source>Reference only</source>
+            <translation>Solo referencia</translation>
+        </message>
+        <message>
+            <source>Constant</source>
+            <translation>Constante</translation>
+        </message>
+        <message>
+            <source>Constant bytes</source>
+            <translation>Bytes constantes</translation>
+        </message>
+        <message>
+            <source>Different bytes</source>
+            <translation>Bytes distintos</translation>
+        </message>
+        <message>
+            <source>Missing bytes in some samples</source>
+            <translation>Bytes ausentes en algunas muestras</translation>
         </message>
     </context>
     <context>
@@ -1242,6 +1460,34 @@
         <message>
             <source>Dissecting capture context…</source>
             <translation>Diseccionando el contexto de la captura…</translation>
+        </message>
+        <message>
+            <source>Protocol Samples</source>
+            <translation>Muestras de protocolo</translation>
+        </message>
+        <message>
+            <source>Select at most 256 MiB of sample data.</source>
+            <translation>Selecciona como máximo 256 MiB de datos de muestra.</translation>
+        </message>
+        <message>
+            <source>Sample comparison complete</source>
+            <translation>Comparación de muestras terminada</translation>
+        </message>
+        <message>
+            <source>Validating selected samples…</source>
+            <translation>Validando las muestras seleccionadas…</translation>
+        </message>
+        <message>
+            <source>Clear the packet filter to inspect this sample.</source>
+            <translation>Borra el filtro de paquetes para inspeccionar esta muestra.</translation>
+        </message>
+        <message>
+            <source>The selected byte region extends beyond this captured frame.</source>
+            <translation>La región seleccionada se extiende fuera de la trama capturada.</translation>
+        </message>
+        <message>
+            <source>Export protocol sample comparison</source>
+            <translation>Exportar comparación de muestras de protocolo</translation>
         </message>
     </context>
 </TS>

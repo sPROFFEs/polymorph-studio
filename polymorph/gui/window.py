@@ -6,7 +6,7 @@ import logging
 import queue
 import subprocess
 from collections import Counter, OrderedDict
-from dataclasses import replace
+from dataclasses import asdict, replace
 from itertools import groupby
 from pathlib import Path
 from threading import Thread
@@ -56,9 +56,16 @@ from polymorph.core.analysis import conversations, inspect_payload, tcp_stream
 from polymorph.core.decode import decode
 from polymorph.core.diagnostics import diagnostics
 from polymorph.core.editing import WorkingCopy
+from polymorph.core.files import atomic_path
 from polymorph.core.frames import Field, Span
 from polymorph.core.functions import run_source
 from polymorph.core.rules import compile_rules, field_values
+from polymorph.core.sample_layout import (
+    MAX_SAMPLE_BYTES,
+    MAX_SAMPLES,
+    PREVIEW_BYTES,
+    compare_layout,
+)
 from polymorph.core.sessions import save_session
 from polymorph.core.storage import (
     MAX_FRAMES,
@@ -78,6 +85,7 @@ from polymorph.gui.help import HelpCenter
 from polymorph.gui.icons import toolbar_icon
 from polymorph.gui.inspectors import BytesPanel, FieldEditor, PacketTree, compact_table
 from polymorph.gui.models import HEADERS, SORT, PacketModel
+from polymorph.gui.protocol_samples import ProtocolSamplesPanel
 from polymorph.gui.tools import DefinitionPanel, PythonPanel, TextViews
 from polymorph.gui.workspace import Workspace, capture_row, read_workspace
 
@@ -130,6 +138,9 @@ class Window(QMainWindow):
         self.resize(1440, 900)
         self.project_path = None
         self.workspace_revision = 0
+        self.protocol_definition = None
+        self.protocol_navigation = None
+        self.protocol_request_id = 0
         self.workspace_limits = self.preferences_limits()
         self.capture = None
         self.capture_setup = None
@@ -313,7 +324,10 @@ class Window(QMainWindow):
         self.conversation_panel.follow_direction.connect(self.open_stream)
         self.protocol = DefinitionPanel("protocol")
         self.protocol.run_requested.connect(self.test_template)
-        self.protocol.changed.connect(self.mark_dirty)
+        self.protocol.changed.connect(self.protocol_changed)
+        self.protocol_samples = ProtocolSamplesPanel()
+        self.protocol_samples.inspect_requested.connect(self.inspect_template_sample)
+        self.protocol_samples.export_requested.connect(self.export_template_comparison)
         self.rules = DefinitionPanel("rules")
         self.rules.run_requested.connect(self.simulate)
         self.rules.changed.connect(self.mark_dirty)
@@ -327,6 +341,7 @@ class Window(QMainWindow):
             (self.tr("Analysis Results"), "analysis", self.analysis),
             (self.tr("Conversations"), "conversations", self.conversation_panel),
             (self.tr("Protocol Builder"), "protocol", self.protocol),
+            (self.tr("Protocol Samples"), "protocol_samples", self.protocol_samples),
             (self.tr("Rule Builder"), "rules", self.rules),
             (self.tr("Python Functions"), "python", self.python),
         ):
@@ -551,6 +566,8 @@ class Window(QMainWindow):
             callback(result)
         if key == "selection":
             self.load_selection()
+        if key in ("selection", "template-preview"):
+            self.load_template_preview()
         self.refresh_actions()
         self.update_status()
 
@@ -605,6 +622,12 @@ class Window(QMainWindow):
             self.template_action,
         ):
             action.setEnabled(selected)
+        self.protocol.run_button.setEnabled(count and "template" not in self.pending_jobs)
+        self.rules.run_button.setEnabled(count and "rules" not in self.pending_jobs)
+        self.protocol_samples.export.setEnabled(
+            self.protocol_samples.comparison is not None
+            and "template-export" not in self.pending_jobs
+        )
         self.flow_action.setEnabled(count and "flows" not in self.pending_jobs)
         self.export_flow_action.setEnabled(
             bool(getattr(self, "last_flows", ())) and "csv" not in self.pending_jobs
@@ -699,6 +722,7 @@ class Window(QMainWindow):
     def install_rows(self, workspace: Workspace):
         rows, metadata, path = workspace.rows, workspace.metadata, workspace.path
         self.workspace_revision += 1
+        self.reset_protocol_samples()
         self.workspace_limits = workspace.limits
         self.current = None
         self.copies.clear()
@@ -1141,6 +1165,9 @@ class Window(QMainWindow):
         reference = self.model.rows[self.current].entry.frame if self.current is not None else None
         if reference is self.requested_frame:
             return
+        if self.protocol_navigation is not None and self.protocol_navigation[1] is not reference:
+            self.protocol_navigation = None
+            self.protocol_request_id += 1
         self.requested_frame = reference
         self.selected_frame = None
         self.active_field = None
@@ -1525,7 +1552,7 @@ class Window(QMainWindow):
         self.work("checksum", check, show)
 
     def generate_template(self):
-        if self.current is None:
+        if self.current is None or self.selected_frame is None:
             return
         previous = self.protocol.source.toPlainText()
         if (
@@ -1539,68 +1566,174 @@ class Window(QMainWindow):
         ):
             return
         entry = self.model.rows[self.current].entry
-        self.protocol.source.setPlainText(
-            from_fields(f"Packet {entry.frame.number}", self.current_fields)
-        )
+        try:
+            layers = (field for field in self.current_fields if field.name != "template")
+            source = from_fields(f"Packet {entry.frame.number}", layers)
+            ProtocolTemplate.from_json(source)
+        except ValueError as error:
+            self.report_error(str(error))
+            return
+        self.protocol.source.setPlainText(source)
         self.protocol.refresh()
         self.reveal("protocol")
 
+    def reset_protocol_samples(self):
+        self.protocol_definition = None
+        self.protocol_navigation = None
+        self.protocol_request_id += 1
+        if self.protocol_samples.comparison is not None:
+            self.protocol_samples.set_comparison(None)
+
+    def protocol_changed(self):
+        self.reset_protocol_samples()
+        fields = tuple(field for field in self.current_fields if field.name != "template")
+        if fields != self.current_fields:
+            self.current_fields = fields
+            self.tree.set_fields(fields, self.working)
+        self.mark_dirty()
+
     def test_template(self, source):
-        selected = [
-            self.proxy.mapToSource(index).row()
-            for index in self.packets.selectionModel().selectedRows()
-        ]
-        if not selected:
+        selection = self.packets.selectionModel().selectedRows()
+        if not selection:
             self.protocol.result.setText(self.tr("Select one or more sample frames."))
             return
-        if len(selected) > 1024:
+        if len(selection) > MAX_SAMPLES:
             self.protocol.result.setText(self.tr("Select at most 1,024 samples per test."))
             return
-        samples = tuple(self.model.rows[row].entry.frame for row in selected)
+        references = tuple(
+            sorted(
+                (
+                    self.model.rows[self.proxy.mapToSource(index).row()].entry.frame
+                    for index in selection
+                ),
+                key=lambda frame: frame.number,
+            )
+        )
+        if sum(frame.captured_length for frame in references) > MAX_SAMPLE_BYTES:
+            self.protocol.result.setText(self.tr("Select at most 256 MiB of sample data."))
+            return
+        revision = self.workspace_revision
 
         def run():
-            definition = ProtocolTemplate.from_json(source)
-            preview = None
-            constants = {}
-            variable = set()
-            failures = []
-            for frame in samples:
-                data = frame.data
-                try:
-                    fields = definition.apply(data)
-                except ValueError as error:
-                    failures.append(f"#{frame.number}: {error}")
-                    continue
-                if len(samples) == 1:
-                    preview = fields
-                for field in fields_in(fields):
-                    if field.span:
-                        value = field.span, field.span.read(data)
-                        if field.name in constants and constants[field.name] != value:
-                            variable.add(field.name)
-                        constants.setdefault(field.name, value)
-            result = (
-                f"{len(samples) - len(failures)}/{len(samples)} samples valid. "
-                f"{len(constants) - len(variable)} constant, {len(variable)} variable fields."
-            )
-            return (
-                preview,
-                samples[0],
-                result + ("\n" + "\n".join(failures[:8]) if failures else ""),
-            )
+            try:
+                definition = ProtocolTemplate.from_json(source)
+                return (
+                    definition,
+                    compare_layout(definition, (frame.load() for frame in references)),
+                ), None
+            except (OSError, ValueError) as error:
+                return None, str(error)
 
         def show(result):
-            preview, frame, text = result
-            self.protocol.result.setText(text)
-            if (
-                preview
-                and self.current is not None
-                and self.model.rows[self.current].entry.frame is frame
-            ):
-                self.current_fields += preview
-                self.tree.set_fields(self.current_fields, self.working)
+            if revision != self.workspace_revision or source != self.protocol.source.toPlainText():
+                return
+            completed, error = result
+            if error is not None:
+                self.protocol.result.setText(error)
+                return
+            self.reset_protocol_samples()
+            self.protocol_definition, report = completed
+            self.protocol_samples.set_comparison(report)
+            self.protocol.result.setText(self.tr("Sample comparison complete"))
+            self.reveal("protocol_samples")
+            if len(references) == 1 and report.valid_samples == 1:
+                self.inspect_template_sample(references[0].number, None)
 
-        self.work("template", run, show)
+        if self.work("template", run, show):
+            self.protocol.result.setText(self.tr("Validating selected samples…"))
+
+    def inspect_template_sample(self, number, target):
+        if self.protocol_definition is None:
+            return
+        for row, item in enumerate(self.model.rows):
+            if item.entry.frame.number == number:
+                break
+        else:
+            return
+        index = self.proxy.mapFromSource(self.model.index(row, 0))
+        if not index.isValid():
+            self.statusBar().showMessage(
+                self.tr("Clear the packet filter to inspect this sample."), 5000
+            )
+            return
+        self.protocol_request_id += 1
+        self.protocol_navigation = (
+            self.protocol_request_id,
+            item.entry.frame,
+            target,
+            self.protocol_definition,
+        )
+        self.packets.setCurrentIndex(index)
+        self.packets.scrollTo(index)
+        self.load_template_preview()
+
+    def load_template_preview(self):
+        request = self.protocol_navigation
+        if request is None or "template-preview" in self.pending_jobs:
+            return
+        identifier, reference, target, definition = request
+        if self.selected_frame is not reference:
+            return
+        self.protocol_navigation = None
+
+        def read():
+            try:
+                return definition.apply(reference.data, preview_bytes=PREVIEW_BYTES), None
+            except (OSError, ValueError) as error:
+                return (), str(error)
+
+        def show(result):
+            if identifier != self.protocol_request_id or self.selected_frame is not reference:
+                return
+            layers, error = result
+            if error is None:
+                self.add_dissected_fields("template", definition.name, layers)
+            else:
+                self.statusBar().showMessage(error, 8000)
+            if isinstance(target, str):
+                self.tree.select_protocol_field(target)
+            elif isinstance(target, Span):
+                available = max(0, min(len(self.working.original), target.end) - target.start)
+                if available:
+                    self.bytes.show_span(Span(target.start, available))
+                if available < target.size:
+                    self.statusBar().showMessage(
+                        self.tr("The selected byte region extends beyond this captured frame."),
+                        5000,
+                    )
+
+        self.work("template-preview", read, show)
+
+    def export_template_comparison(self):
+        report = self.protocol_samples.comparison
+        if report is None or "template-export" in self.pending_jobs:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Export protocol sample comparison"),
+            "protocol-comparison.json",
+            "JSON (*.json)",
+        )
+        if not filename:
+            return
+        destination = Path(filename)
+        if not destination.suffix:
+            destination = destination.with_suffix(".json")
+        definition = self.protocol.source.toPlainText()
+
+        def write():
+            document = {"version": 1, "definition": json.loads(definition), **asdict(report)}
+            with (
+                atomic_path(destination) as temporary,
+                temporary.open("w", encoding="utf-8") as file,
+            ):
+                json.dump(document, file, ensure_ascii=False, indent=2)
+                file.write("\n")
+            return destination
+
+        self.work(
+            "template-export", write, lambda path: self.statusBar().showMessage(str(path), 5000)
+        )
 
     def simulate(self, source):
         frames = tuple(row.entry.frame for row in self.model.rows)

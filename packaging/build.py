@@ -103,6 +103,7 @@ def build() -> None:
         "docs/releases.md",
         "docs/images/workspace.png",
         "docs/images/conversations.png",
+        "docs/images/protocol-samples.png",
         "packaging/THIRD_PARTY.md",
     ):
         destination = package / file

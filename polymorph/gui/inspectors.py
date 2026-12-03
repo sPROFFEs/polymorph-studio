@@ -58,12 +58,14 @@ class PacketTree(QTreeView):
         self.customContextMenuRequested.connect(self.context_menu)
         self.selectionModel().currentChanged.connect(self.current_changed)
         self.byte_indexes = []
+        self.field_indexes = []
         self.working = WorkingCopy(b"")
         self.set_fields((), self.working)
 
     def set_fields(self, fields, working) -> None:
         self.working = working
         self.byte_indexes.clear()
+        self.field_indexes.clear()
         self.item_model.clear()
         self.item_model.setHorizontalHeaderLabels(
             [self.tr("Protocol / Field"), self.tr("Value"), self.tr("Offset"), self.tr("Size")]
@@ -87,6 +89,8 @@ class PacketTree(QTreeView):
             offset = QStandardItem(f"0x{span.start:04X}" if span else "")
             size = QStandardItem(str(span.size) if span else "")
             parent.appendRow([item, value, offset, size])
+            if span is not None:
+                self.field_indexes.append((item.index(), field, value))
             if span and span.size:
                 self.byte_indexes.append((span, depth, item.index(), field, value))
             self.add_fields(field.children, item, depth + 1)
@@ -125,6 +129,14 @@ class PacketTree(QTreeView):
         index = current.siblingAtColumn(0)
         self.field_selected.emit(index.data(ROLE))
 
+    def reveal_index(self, index) -> None:
+        ancestor = index.parent()
+        while ancestor.isValid():
+            self.expand(ancestor)
+            ancestor = ancestor.parent()
+        self.setCurrentIndex(index)
+        self.scrollTo(index)
+
     def select_byte(self, offset: int) -> None:
         matches = [
             (span.size, -depth, index)
@@ -132,13 +144,20 @@ class PacketTree(QTreeView):
             if span.start <= offset < span.end
         ]
         if matches:
-            index = min(matches, key=lambda match: match[:2])[2]
-            ancestor = index.parent()
-            while ancestor.isValid():
-                self.expand(ancestor)
-                ancestor = ancestor.parent()
-            self.setCurrentIndex(index)
-            self.scrollTo(index)
+            self.reveal_index(min(matches, key=lambda match: match[:2])[2])
+
+    def select_protocol_field(self, identifier: str) -> bool:
+        for index, field, _ in self.field_indexes:
+            if field.name != identifier:
+                continue
+            root = index
+            while root.parent().isValid():
+                root = root.parent()
+            group = root.data(ROLE)
+            if isinstance(group, Field) and group.name == "template":
+                self.reveal_index(index)
+                return True
+        return False
 
     def context_menu(self, point) -> None:
         index = self.indexAt(point).siblingAtColumn(0)

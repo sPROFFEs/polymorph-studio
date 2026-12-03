@@ -1,14 +1,17 @@
 """Versioned declarative protocol definitions and bounded dynamic layouts."""
 
+import codecs
 import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import cast
 
 from polymorph.core.editing import field_value, mask_shift
-from polymorph.core.expressions import integer_expression
+from polymorph.core.expressions import integer_expression, rename_reference
 from polymorph.core.frames import MAX_FRAME, ByteOrder, Field, Span
 
+MAX_LAYOUT_FIELDS = 1024
+MAX_RESOLVED_BYTES = 8 * MAX_FRAME
 KINDS = ("uint", "bytes", "hex", "text", "ipv4", "ipv6", "mac")
 
 
@@ -46,6 +49,7 @@ class Definition:
     length: Callable[[dict[str, int]], int]
     mask: int | None
     choices: Mapping[str, str]
+    layer_index: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,11 +73,11 @@ class ProtocolTemplate:
         layers = object_list(document.get("layers"), "Layers")
         if len(layers) > 128:
             raise ValueError("Too many layers")
-        for raw_layer in layers:
+        for layer_index, raw_layer in enumerate(layers):
             layer = object_map(raw_layer, "Layer")
             layer_name = text_value(layer.get("name"), "layer name", 128)
             for raw_field in object_list(layer.get("fields"), "Fields"):
-                if len(fields) >= 1024:
+                if len(fields) >= MAX_LAYOUT_FIELDS:
                     raise ValueError("Too many template fields")
                 spec = object_map(raw_field, "Field")
                 name = text_value(spec.get("name"), "field name", 128)
@@ -96,7 +100,12 @@ class ProtocolTemplate:
                     key: text_value(value, "enumeration label")
                     for key, value in object_map(spec.get("enum", {}), "Enumeration").items()
                 }
-                if choices and (kind != "uint" or any(not key.isdecimal() for key in choices)):
+                if choices and (
+                    kind != "uint"
+                    or any(
+                        not key.isascii() or not key.isdecimal() or len(key) > 20 for key in choices
+                    )
+                ):
                     raise ValueError("Enumerations require unsigned integer keys")
                 fields.append(
                     Definition(
@@ -108,6 +117,7 @@ class ProtocolTemplate:
                         expression(spec.get("size"), numeric),
                         mask,
                         choices,
+                        layer_index,
                     )
                 )
                 names.add(name)
@@ -115,9 +125,13 @@ class ProtocolTemplate:
                     numeric.add(name)
         return cls(text_value(document.get("name"), "template name"), tuple(fields))
 
-    def apply(self, data: bytes) -> tuple[Field, ...]:
+    def apply(self, data: bytes, *, preview_bytes: int | None = None) -> tuple[Field, ...]:
+        """Resolve the layout against a frame, optionally clipping large display values."""
+        if preview_bytes is not None and preview_bytes < 1:
+            raise ValueError("Preview length must be positive")
         values: dict[str, int] = {}
-        fields: dict[str, list[Field]] = {}
+        fields: dict[tuple[int, str], list[Field]] = {}
+        total = 0
         for definition in self.fields:
             start, size = definition.offset(values), definition.length(values)
             if not 0 <= start <= start + size <= min(MAX_FRAME, len(data)):
@@ -128,17 +142,19 @@ class ProtocolTemplate:
                 raise ValueError(f"{definition.name}: integers require 1–8 bytes")
             if definition.kind == "mac" and size != 6:
                 raise ValueError(f"{definition.name}: MAC addresses require six bytes")
+            total += size
+            if total > MAX_RESOLVED_BYTES:
+                raise ValueError("Resolved template exceeds the aggregate field-size limit")
             span = Span(start, size)
-            raw = span.read(data)
             if definition.mask is not None:
                 mask_shift(definition.mask, size)
-            display = field_value(raw, definition.kind, definition.order, definition.mask)
+            display = _display_value(definition, span, data, preview_bytes)
             if definition.kind == "uint":
                 values[definition.name] = int(display)
             choice = definition.choices.get(display)
             if choice:
                 display = f"{display} ({choice})"
-            fields.setdefault(definition.layer, []).append(
+            fields.setdefault((definition.layer_index, definition.layer), []).append(
                 Field(
                     definition.name,
                     definition.name,
@@ -150,7 +166,43 @@ class ProtocolTemplate:
                     choices=tuple((int(key), label) for key, label in definition.choices.items()),
                 )
             )
-        return tuple(Field(key, key, children=tuple(children)) for key, children in fields.items())
+        return tuple(
+            Field(key, key, children=tuple(children)) for (_, key), children in fields.items()
+        )
+
+
+def _display_value(definition: Definition, span: Span, data: bytes, limit: int | None) -> str:
+    try:
+        if limit is not None and span.size > limit and definition.kind in ("bytes", "hex", "text"):
+            sample = data[span.start : span.start + limit]
+            if definition.kind == "text":
+                # Validate the entire field while allowing the display cut to split a code point.
+                decoder = codecs.getincrementaldecoder("utf-8")()
+                display = decoder.decode(sample)
+                for start in range(span.start + limit, span.end, 4096):
+                    decoder.decode(data[start : min(start + 4096, span.end)])
+                decoder.decode(b"", final=True)
+            else:
+                display = field_value(sample, definition.kind, definition.order, definition.mask)
+            return display + " …"
+        return field_value(span.read(data), definition.kind, definition.order, definition.mask)
+    except ValueError as error:
+        raise ValueError(f"{definition.name}: {error}") from error
+
+
+def update_field_references(document: object, old: str, new: str) -> None:
+    """Update dependent expressions after the caller has renamed a field."""
+    if old == new:
+        return
+    root = object_map(document, "Protocol definition")
+    for raw_layer in object_list(root.get("layers"), "Layers"):
+        layer = object_map(raw_layer, "Layer")
+        for raw_field in object_list(layer.get("fields"), "Fields"):
+            field = object_map(raw_field, "Field")
+            for key in ("offset", "size"):
+                value = field.get(key)
+                if isinstance(value, str):
+                    field[key] = rename_reference(value, old, new)
 
 
 def fields_in(nodes: Iterable[Field]) -> Iterable[Field]:

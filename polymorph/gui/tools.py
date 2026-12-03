@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QSplitter,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -41,7 +42,8 @@ from PySide6.QtWidgets import (
 
 from polymorph.core.functions import validate_source
 from polymorph.core.rules import compile_rules
-from polymorph.core.templates import KINDS, ProtocolTemplate, import_classic
+from polymorph.core.templates import ProtocolTemplate, import_classic, update_field_references
+from polymorph.gui.protocol_editor import ProtocolFieldDialog
 
 ROLE = Qt.ItemDataRole.UserRole
 MAX_TEXT = 1024 * 1024
@@ -117,6 +119,7 @@ class DefinitionPanel(QWidget):
         if mode == "protocol":
             self.button(actions, self.tr("Layer…"), self.add_layer)
             self.button(actions, self.tr("Field…"), self.add_field)
+            self.protocol_controls(actions)
         else:
             self.button(actions, self.tr("Rule…"), self.add_rule)
             self.button(actions, self.tr("Group"), self.add_group)
@@ -135,22 +138,25 @@ class DefinitionPanel(QWidget):
         self.button(actions, self.tr("Export…"), self.export_text)
         self.button(actions, self.tr("Validate"), self.refresh)
         label = self.tr("Test samples") if mode == "protocol" else self.tr("Simulate capture")
-        self.button(actions, label, lambda: self.run_requested.emit(self.source.toPlainText()))
+        self.run_button = self.button(
+            actions, label, lambda: self.run_requested.emit(self.source.toPlainText())
+        )
         layout.addLayout(actions)
         layout.addWidget(self.result)
         self.source.setPlainText(json.dumps(self.initial, indent=2))
         self.refresh()
         self.source.textChanged.connect(self.changed)
 
-    def button(self, layout, label, slot) -> None:
+    def button(self, layout, label, slot) -> QPushButton:
         button = QPushButton(label)
         button.setToolTip(label)
         button.clicked.connect(slot)
         layout.addWidget(button)
+        return button
 
-    def set_document(self, document) -> None:
+    def set_document(self, document, path=None) -> None:
         self.source.setPlainText(json.dumps(document, indent=2, ensure_ascii=False))
-        self.refresh()
+        self.refresh(path)
 
     def document(self):
         source = self.source.toPlainText()
@@ -163,7 +169,9 @@ class DefinitionPanel(QWidget):
         parent.addChild(item)
         return item
 
-    def refresh(self):
+    def refresh(self, path=None):
+        if not isinstance(path, list):
+            path = self.selected_path()
         try:
             document = self.document()
         except (ValueError, RecursionError) as error:
@@ -189,7 +197,10 @@ class DefinitionPanel(QWidget):
                 item = self.node(root, path, rule["name"], f"{status} · {rule.get('priority', 0)}")
                 self.add_condition_nodes(item, [*path, "match"], rule["match"])
         self.tree.expandAll()
+        self.set_selected_path(path)
         self.result.setText(self.tr("Definition is valid."))
+        if self.mode == "protocol":
+            self.refresh_protocol_controls()
 
     def add_condition_nodes(self, item, path, condition):
         key = next((key for key in ("all", "any") if key in condition), None)
@@ -211,53 +222,156 @@ class DefinitionPanel(QWidget):
             document = document[part]
         return document
 
+    def set_selected_path(self, path) -> None:
+        for index in range(self.tree.topLevelItemCount()):
+            if self.select_tree_path(self.tree.topLevelItem(index), path):
+                break
+
+    def select_tree_path(self, item, path) -> bool:
+        if item.data(0, ROLE) == path:
+            self.tree.setCurrentItem(item)
+            return True
+        return any(
+            self.select_tree_path(item.child(index), path) for index in range(item.childCount())
+        )
+
+    def protocol_controls(self, layout):
+        button = QToolButton()
+        button.setText(self.tr("Layout"))
+        button.setToolTip(self.tr("Edit or reorder items in the protocol layout"))
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(button)
+        menu.addAction(self.tr("Rename protocol…"), self.rename_protocol)
+        self.edit_protocol_action = menu.addAction(
+            self.tr("Edit selected item…"), self.edit_protocol_item
+        )
+        self.copy_protocol_action = menu.addAction(
+            self.tr("Duplicate field…"), self.duplicate_field
+        )
+        self.move_up_action = menu.addAction(
+            self.tr("Move up"), lambda: self.move_protocol_item(-1)
+        )
+        self.move_down_action = menu.addAction(
+            self.tr("Move down"), lambda: self.move_protocol_item(1)
+        )
+        button.setMenu(menu)
+        layout.addWidget(button)
+        self.tree.itemDoubleClicked.connect(lambda _item, _column: self.edit_protocol_item())
+        self.tree.itemSelectionChanged.connect(self.refresh_protocol_controls)
+
+    def refresh_protocol_controls(self):
+        path = self.selected_path()
+        item = self.tree.currentItem()
+        self.edit_protocol_action.setEnabled(bool(path))
+        self.copy_protocol_action.setEnabled(len(path) == 4)
+        self.move_up_action.setEnabled(bool(path) and path[-1] > 0)
+        if path:
+            parent = item.parent() or self.tree.invisibleRootItem()
+            self.move_down_action.setEnabled(path[-1] + 1 < parent.childCount())
+        else:
+            self.move_down_action.setEnabled(False)
+
+    def rename_protocol(self):
+        try:
+            old = self.document()["name"]
+        except ValueError as error:
+            self.result.setText(str(error))
+            return
+        name, ok = QInputDialog.getText(
+            self, self.tr("Rename protocol"), self.tr("Protocol name"), text=old
+        )
+        if ok:
+            self.mutate(lambda document: document.update(name=name.strip()))
+
     def add_layer(self):
         name, ok = QInputDialog.getText(self, self.tr("Add layer"), self.tr("Layer name"))
         if ok and name.strip():
-            self.mutate(lambda document: document["layers"].append({"name": name, "fields": []}))
+            self.mutate(
+                lambda document: document["layers"].append({"name": name.strip(), "fields": []})
+            )
 
     def add_field(self):
         path = self.selected_path()
         if len(path) < 2:
             self.result.setText(self.tr("Select a layer in the definition."))
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle(self.tr("Add protocol field"))
-        form = QFormLayout(dialog)
-        name, offset, length, mask, enum = (QLineEdit() for _ in range(5))
-        offset.setText("0")
-        length.setText("1")
-        kind, order = QComboBox(), QComboBox()
-        kind.addItems(list(KINDS))
-        order.addItems(["big", "little"])
-        for label, widget in (
-            (self.tr("Identifier"), name),
-            (self.tr("Offset or expression"), offset),
-            (self.tr("Size or expression"), length),
-            (self.tr("Type"), kind),
-            (self.tr("Endianness"), order),
-            (self.tr("Mask"), mask),
-            (self.tr("Enumeration (JSON object)"), enum),
-        ):
-            form.addRow(label, widget)
-        self.dialog_buttons(dialog, form)
+        self.open_field_editor(path[:2])
+
+    def edit_protocol_item(self):
+        path = self.selected_path()
+        if len(path) == 4:
+            self.open_field_editor(path)
+        elif len(path) == 2:
+            try:
+                old = self.at(self.document(), path)["name"]
+            except ValueError as error:
+                self.result.setText(str(error))
+                return
+            name, ok = QInputDialog.getText(
+                self, self.tr("Rename layer"), self.tr("Layer name"), text=old
+            )
+            if ok:
+                self.mutate(lambda document: self.at(document, path).update(name=name.strip()))
+
+    def duplicate_field(self):
+        path = self.selected_path()
+        if len(path) == 4:
+            self.open_field_editor(path, duplicate=True)
+
+    def open_field_editor(self, path, *, duplicate=False):
+        try:
+            document = self.document()
+        except ValueError as error:
+            self.result.setText(str(error))
+            return
+        editing = len(path) == 4 and not duplicate
+        layer = self.at(document, path[:2])
+        field_position = path[-1] if editing else len(layer["fields"])
+        spec = self.at(document, path).copy() if len(path) == 4 else {}
+        if duplicate:
+            used = {field["name"] for group in document["layers"] for field in group["fields"]}
+            stem = spec["name"][:112]
+            name = stem + "_copy"
+            counter = 2
+            while name in used:
+                name = f"{stem}_copy{counter}"
+                counter += 1
+            spec["name"] = name
+        earlier = [
+            field for group in document["layers"][: path[1]] for field in group["fields"]
+        ] + layer["fields"][:field_position]
+        dependencies = tuple(field["name"] for field in earlier if field.get("type") == "uint")
+        destination = [*path[:2], "fields", field_position]
+
+        def apply_field(updated):
+            def update(current):
+                items = self.at(current, destination[:-1])
+                if editing:
+                    previous = items[field_position]["name"]
+                    items[field_position] = updated
+                    update_field_references(current, previous, updated["name"])
+                else:
+                    items.insert(field_position, updated)
+
+            return self.mutate(update, destination)
+
+        dialog = ProtocolFieldDialog(self, spec, dependencies, apply_field, editing=editing)
         if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.set_selected_path(destination)
 
-            def add(document):
-                item = dict(
-                    name=name.text(),
-                    offset=offset.text(),
-                    size=length.text(),
-                    type=kind.currentText(),
-                    endian=order.currentText(),
-                )
-                if mask.text():
-                    item["mask"] = mask.text()
-                if enum.text():
-                    item["enum"] = json.loads(enum.text())
-                self.at(document, path[:2])["fields"].append(item)
+    def move_protocol_item(self, direction):
+        path = self.selected_path()
+        if not path:
+            return
+        target = path[-1] + direction
 
-            self.mutate(add)
+        def move(document):
+            entries = self.at(document, path[:-1])
+            if not 0 <= target < len(entries):
+                raise ValueError(self.tr("The selected item is already at the edge of its list."))
+            entries.insert(target, entries.pop(path[-1]))
+
+        self.mutate(move, [*path[:-1], target])
 
     def add_rule(self):
         dialog = QDialog(self)
@@ -393,14 +507,16 @@ class DefinitionPanel(QWidget):
         if path:
             self.mutate(lambda document: self.at(document, path[:-1]).__delitem__(path[-1]))
 
-    def mutate(self, operation):
+    def mutate(self, operation, path=None):
         try:
             document = self.document()
             operation(document)
-            self.validator(json.dumps(document))
-            self.set_document(document)
+            self.validator(json.dumps(document, ensure_ascii=False))
+            self.set_document(document, path)
         except (ValueError, KeyError, TypeError) as error:
             self.result.setText(str(error))
+            return str(error)
+        return None
 
     def import_text(self):
         path, _ = QFileDialog.getOpenFileName(

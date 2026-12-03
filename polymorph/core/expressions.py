@@ -15,9 +15,7 @@ OPERATIONS: dict[type[ast.operator], Callable[[int, int], int]] = {
 LIMIT = (1 << 64) - 1
 
 
-def integer_expression(
-    source: int | str, dependencies: set[str]
-) -> Callable[[dict[str, int]], int]:
+def _parse_integer_expression(source: int | str) -> ast.Expression:
     if type(source) is int:
         source = str(source)
     if not isinstance(source, str) or not source or len(source) > 512:
@@ -32,6 +30,26 @@ def integer_expression(
         raise ValueError("Invalid integer expression syntax") from error
     if sum(1 for _ in ast.walk(tree)) > 72:
         raise ValueError("Integer expression is too complex")
+    return tree
+
+
+def rename_reference(source: str, old: str, new: str) -> str:
+    """Replace a whole identifier in a declarative expression."""
+    parsed = _parse_integer_expression(source)
+    references = [
+        node for node in ast.walk(parsed) if isinstance(node, ast.Name) and node.id == old
+    ]
+    if not references:
+        return source
+    for node in references:
+        node.id = new
+    return ast.unparse(parsed)
+
+
+def integer_expression(
+    source: int | str, dependencies: set[str]
+) -> Callable[[dict[str, int]], int]:
+    tree = _parse_integer_expression(source)
 
     def build(node: ast.AST) -> Callable[[dict[str, int]], int]:
         if isinstance(node, ast.Constant) and type(node.value) is int and abs(node.value) <= LIMIT:

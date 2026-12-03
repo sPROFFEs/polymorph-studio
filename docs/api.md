@@ -44,6 +44,12 @@ ProtocolTemplate.from_json(source) validates a version 1 document. Its apply(dat
 
 The import_classic(source) function converts contiguous slices and supported dependencies from classic JSON. It skips legacy functions and renders unsupported classic representations as bytes. Dynamic layouts must refer to valid numeric fields and fit each sample.
 
+### Sample comparison
+
+The compare_layout(template, frames) function in polymorph.core.sample_layout consumes original Frame objects and returns a LayoutComparison. Invalid layouts retain the frame number and error in the sample list. The first valid frame is the reference. Field statistics report start and size ranges plus differences in decoded values or raw bytes. Region statuses use absolute frame offsets. Beyond the shortest valid sample, a region is marked as missing. With one valid sample, the report labels its regions as a reference. Comparison bounds are 1,024 samples, 256 MiB of input and a 64 KiB byte region window. Field statistics use the full resolved spans.
+
+ProtocolTemplate.apply(data, preview_bytes=96) clips large byte, hex and text representations while keeping the complete physical spans. Text validation still checks the entire declared field. The protocol sample panel can export a versioned JSON report containing the definition and the comparison results.
+
 ## Classification rules
 
 compile_rules(source) returns rules in descending priority order. A rule predicate accepts typed values built by field_values(frame.data, decode(frame).fields). Nested all and any groups combine conditions. Integers support eq, ne, gt, ge, lt and le. Text supports eq, ne and contains. The exists operator works with any field. Results are offline matches.

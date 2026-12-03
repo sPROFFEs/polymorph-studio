@@ -4,6 +4,7 @@
 
 - Added the Qt desktop workspace, offline inspection, passive capture controls, independent byte and field editing, and versioned SQLite sessions.
 - Introduced declarative protocol definitions, offline rule simulation, payload views, conversation statistics, explicit Python sample execution and offline documentation.
+- Added visual protocol field editing, reordering and dependency-aware renaming. Multi-sample comparisons show field and byte variation, navigate to the correct bytes and export JSON reports.
 - Added protocol and conversation grouping, navigation to matching frames, BPF preflight, token-aware display-filter completion and two-pass TShark context inspection.
 - Added configurable workspace limits and a spool that moves original frames to temporary storage. The desktop reads frame details on selection and streams session imports and exports.
 - Added a headless CLI and replaced legacy template slice and layout evaluation with bounded parsing. Classic serialized callbacks are skipped with a warning. Import original Python source to retain it.
