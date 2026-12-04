@@ -1,12 +1,16 @@
-"""Generate and validate the metadata that ties native builds to a GitHub Release."""
+"""Validate installable packages, native builds and their GitHub Release assets."""
 
 import argparse
 import hashlib
 import json
 import re
 import subprocess
+import tarfile
 import tomllib
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVES = ("Polymorph-Linux-x86_64.tar.gz", "Polymorph-Windows-x86_64.zip")
@@ -30,6 +34,55 @@ def validate_tag(tag: str) -> str:
     return expected
 
 
+def package_names() -> tuple[str, str]:
+    name = f"polymorph_studio-{version()}"
+    return f"{name}-py3-none-any.whl", f"{name}.tar.gz"
+
+
+def check_packages(directory: Path) -> None:
+    wheel_name, source_name = package_names()
+    stem = source_name.removesuffix(".tar.gz")
+    dist = f"{stem}.dist-info"
+    with ZipFile(directory / wheel_name) as wheel:
+        names = set(wheel.namelist())
+        required = {f"{dist}/METADATA", f"{dist}/licenses/LICENSE", "polymorph/gui/es.qm"}
+        if not required <= names or any(
+            not name.startswith(("polymorph/", f"{dist}/"))
+            or (
+                name.startswith("polymorph/")
+                and (
+                    name.startswith("polymorph/spoofs/")
+                    or Path(name).suffix not in {".py", ".ts", ".qm"}
+                )
+            )
+            for name in names
+        ):
+            raise ValueError(
+                "The installable wheel contains unexpected files or lacks required resources"
+            )
+        metadata = BytesParser(policy=policy.default).parsebytes(wheel.read(f"{dist}/METADATA"))
+        if (
+            metadata["Name"] != "polymorph-studio"
+            or metadata["Version"] != version()
+            or metadata["License-Expression"] != "GPL-2.0-only"
+        ):
+            raise ValueError("The wheel metadata does not match the release version")
+    with tarfile.open(directory / source_name, "r:gz") as source:
+        names = {member.name for member in source}
+        required = {
+            f"{stem}/LICENSE",
+            f"{stem}/pyproject.toml",
+            f"{stem}/polymorph/gui/es.ts",
+            f"{stem}/docs/releases.md",
+            f"{stem}/packaging/constraints.txt",
+        }
+        excluded = (f"{stem}/packaging/redistribution/", f"{stem}/polymorph/spoofs/")
+        if not required <= names or any(name.startswith(excluded) for name in names):
+            raise ValueError(
+                "The source archive lacks build materials or contains redistribution files"
+            )
+
+
 def sha256(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -37,7 +90,7 @@ def sha256(path: Path) -> str:
 
 def write_manifest(path: Path, hashes: dict[str, str]) -> None:
     path.write_text(
-        "".join(f"{hashes[name]}  {name}\n" for name in ARCHIVES),
+        "".join(f"{digest}  {name}\n" for name, digest in hashes.items()),
         encoding="ascii",
         newline="\n",
     )
@@ -59,9 +112,12 @@ def record_build(archive: Path, directory: Path, commit: str) -> None:
     )
 
 
-def prepare(input_dir: Path, output_dir: Path, commit: str) -> None:
+def prepare(
+    input_dir: Path, output_dir: Path, commit: str, directory: Path, *, desktop: bool = False
+) -> None:
+    check_packages(directory)
+    assets = {name: sha256(directory / name) for name in package_names()}
     reports = []
-    hashes = {}
     for name in ARCHIVES:
         data = json.loads((input_dir / f"{name}.json").read_text(encoding="utf-8"))
         if (
@@ -74,26 +130,39 @@ def prepare(input_dir: Path, output_dir: Path, commit: str) -> None:
             or not HEX_DIGEST.fullmatch(data["sha256"])
         ):
             raise ValueError(f"Invalid native build report for {name}")
-        hashes[name] = data["sha256"]
+        if desktop:
+            asset = directory / name
+            if asset.stat().st_size != data["size"] or sha256(asset) != data["sha256"]:
+                raise ValueError(f"{name} does not match the verified native build")
+            assets[name] = data["sha256"]
         reports.append(data)
     output_dir.mkdir(parents=True, exist_ok=True)
-    write_manifest(output_dir / "SHA256SUMS.txt", hashes)
+    write_manifest(output_dir / "SHA256SUMS.txt", assets)
+    identity = {"tag": f"v{version()}", "commit": commit}
+    (output_dir / "release-assets.json").write_text(
+        json.dumps({**identity, "assets": assets}, indent=2) + "\n", encoding="utf-8"
+    )
     (output_dir / "native-builds.json").write_text(
-        json.dumps({"tag": f"v{version()}", "commit": commit, "builds": reports}, indent=2) + "\n",
+        json.dumps({**identity, "builds": reports}, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
 def verify(directory: Path, plan: Path, commit: str) -> list[Path]:
-    release = json.loads((plan / "native-builds.json").read_text(encoding="utf-8"))
+    release = json.loads((plan / "release-assets.json").read_text(encoding="utf-8"))
     if release.get("tag") != f"v{version()}" or release.get("commit") != commit:
         raise ValueError("The release plan belongs to a different tag or commit")
-    paths = [directory / name for name in ARCHIVES]
+    packages = package_names()
+    assets = release.get("assets")
+    if not isinstance(assets, dict) or set(assets) not in (set(packages), {*packages, *ARCHIVES}):
+        raise ValueError("The release plan has an unexpected set of assets")
+    names = [name for name in (*packages, *ARCHIVES) if name in assets]
+    paths = [directory / name for name in names]
     manifest = plan / "SHA256SUMS.txt"
     expected = manifest.read_text(encoding="ascii").splitlines()
-    actual = [f"{sha256(path)}  {path.name}" for path in paths]
-    if actual != expected:
-        raise ValueError("The downloaded native archives do not match the verified build checksums")
+    actual = {path.name: sha256(path) for path in paths}
+    if actual != assets or [f"{digest}  {name}" for name, digest in actual.items()] != expected:
+        raise ValueError("The downloaded release files do not match the verified checksums")
     return [*paths, manifest]
 
 
@@ -181,9 +250,13 @@ def main() -> None:
     build = commands.add_parser("record")
     build.add_argument("archive", type=Path)
     build.add_argument("directory", type=Path)
+    packages = commands.add_parser("verify-packages")
+    packages.add_argument("directory", type=Path)
     plan = commands.add_parser("prepare")
     plan.add_argument("input", type=Path)
     plan.add_argument("output", type=Path)
+    plan.add_argument("directory", type=Path)
+    plan.add_argument("--desktop", action="store_true")
     check = commands.add_parser("verify")
     check.add_argument("directory", type=Path)
     check.add_argument("plan", type=Path)
@@ -194,7 +267,7 @@ def main() -> None:
     release.add_argument("repository")
     args = parser.parse_args()
     try:
-        if args.command != "version":
+        if args.command not in ("version", "verify-packages"):
             commit = subprocess.run(
                 ("git", "rev-parse", "HEAD"), cwd=ROOT, text=True, capture_output=True, check=True
             ).stdout.strip()
@@ -202,15 +275,17 @@ def main() -> None:
             print(validate_tag(args.tag) if args.tag else f"v{version()}")
         elif args.command == "record":
             record_build(args.archive, args.directory, commit)
+        elif args.command == "verify-packages":
+            check_packages(args.directory)
         elif args.command == "prepare":
-            prepare(args.input, args.output, commit)
+            prepare(args.input, args.output, commit, args.directory, desktop=args.desktop)
         elif args.command == "verify":
             verify(args.directory, args.plan, commit)
         elif args.command == "publish":
             publish(args.directory, args.plan, args.tag, args.repository, commit)
     except subprocess.CalledProcessError as error:
         parser.exit(1, f"{error.stderr.strip()}\n")
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, BadZipFile, tarfile.TarError) as error:
         parser.exit(1, f"{error}\n")
 
 

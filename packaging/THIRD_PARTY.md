@@ -1,6 +1,8 @@
 # Third-party distribution notes
 
-Native archives are local build outputs until the repository owner verifies licensing for the exact files being distributed. Polymorph's inherited license text is GPLv2. PySide6 Essentials and Shiboken offer LGPLv3/GPLv3 or commercial terms. The owner needs a documented compatible basis and any required licenses, notices, and corresponding Qt/PySide source or compliant offer before uploading combined binaries. PyInstaller uses a bootloader exception for generated applications. Include the relevant Python, Qt, Shiboken and PyInstaller notices and corresponding source as required by the approved terms.
+The public Python wheel and source archive contain Polymorph source code and resources. Qt and h11 are declared as dependencies and fetched separately during local installation.
+
+Bundled desktop archives require a documented compatible basis for the exact files being distributed. Polymorph's inherited license text is GPLv2. PySide6 Essentials and Shiboken offer LGPLv3/GPLv3 or commercial terms. Include the appropriate licenses, notices and corresponding source or compliant offer before uploading a combined bundle. PyInstaller uses a bootloader exception for generated applications. [GNU license compatibility](https://www.gnu.org/licenses/license-list.html#LGPLv3)
 
 Scapy and optional console dependencies are outside the desktop binary. The historical ARP redirection module carries its own GPLv3-or-later notice and is excluded from installation artifacts. TShark, dumpcap, Npcap, NetfilterQueue and WinDivert are external. Neither the application nor the build scripts install or bundle network drivers.
 

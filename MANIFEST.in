@@ -1,0 +1,9 @@
+include AGENTS.md ARCHITECTURE.md CHANGELOG.md CONTRIBUTING.md ROADMAP.md SECURITY.md
+include docs/api.md docs/http-audit.md docs/releases.md
+recursive-include docs/images *.png
+include packaging/THIRD_PARTY.md packaging/build.py packaging/constraints.txt
+include packaging/desktop.py packaging/release.py
+include polymorph/gui/es.ts
+recursive-include tests *.py
+prune packaging/redistribution
+prune polymorph/spoofs

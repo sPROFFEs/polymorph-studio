@@ -1,7 +1,9 @@
 import json
 import subprocess
+import tarfile
 from pathlib import Path
 from runpy import run_path
+from zipfile import ZipFile
 
 import pytest
 
@@ -9,14 +11,33 @@ release = run_path(str(Path(__file__).resolve().parents[1] / "packaging/release.
 COMMIT = "a" * 40
 
 
-def build_plan(tmp_path):
+def build_plan(tmp_path, *, desktop=False):
     archives, reports, plan = (tmp_path / name for name in ("archives", "reports", "plan"))
     archives.mkdir()
+    wheel_name, source_name = release["package_names"]()
+    stem = source_name.removesuffix(".tar.gz")
+    dist = f"{stem}.dist-info"
+    with ZipFile(archives / wheel_name, "w") as wheel:
+        wheel.writestr(
+            f"{dist}/METADATA",
+            f"Name: polymorph-studio\nVersion: {release['version']()}\nLicense-Expression: GPL-2.0-only\n",
+        )
+        wheel.writestr(f"{dist}/licenses/LICENSE", b"fixture")
+        wheel.writestr("polymorph/gui/es.qm", b"fixture")
+    with tarfile.open(archives / source_name, "w:gz") as source:
+        for name in (
+            "LICENSE",
+            "pyproject.toml",
+            "polymorph/gui/es.ts",
+            "docs/releases.md",
+            "packaging/constraints.txt",
+        ):
+            source.addfile(tarfile.TarInfo(f"{stem}/{name}"))
     for name in release["ARCHIVES"]:
         archive = archives / name
         archive.write_bytes(name.encode())
         release["record_build"](archive, reports, COMMIT)
-    release["prepare"](reports, plan, COMMIT)
+    release["prepare"](reports, plan, COMMIT, archives, desktop=desktop)
     return archives, reports, plan
 
 
@@ -28,16 +49,24 @@ def test_release_validates_version_commit_and_archive_digests(tmp_path):
     with pytest.raises(ValueError, match="different tag or commit"):
         release["verify"](archives, plan, "b" * 40)
     with pytest.raises(ValueError, match="Invalid native build report"):
-        release["prepare"](reports, plan, "b" * 40)
+        release["prepare"](reports, plan, "b" * 40, archives)
     verified = release["verify"](archives, plan, COMMIT)
-    assert [path.name for path in verified] == [*release["ARCHIVES"], "SHA256SUMS.txt"]
+    assert [path.name for path in verified] == [*release["package_names"](), "SHA256SUMS.txt"]
     verified[0].write_bytes(b"changed")
     with pytest.raises(ValueError, match="do not match"):
         release["verify"](archives, plan, COMMIT)
 
 
-def test_release_publishes_only_after_github_reports_matching_assets(tmp_path, monkeypatch):
-    archives, _reports, plan = build_plan(tmp_path)
+@pytest.mark.parametrize("desktop", [False, True])
+def test_release_publishes_only_after_github_reports_matching_assets(
+    tmp_path, monkeypatch, desktop
+):
+    archives, _reports, plan = build_plan(tmp_path, desktop=desktop)
+    expected = [
+        *release["package_names"](),
+        *(release["ARCHIVES"] if desktop else ()),
+        "SHA256SUMS.txt",
+    ]
     calls = []
     assets = []
     state = {"exists": False, "draft": False, "commit": COMMIT}
@@ -73,14 +102,14 @@ def test_release_publishes_only_after_github_reports_matching_assets(tmp_path, m
                 )
             return subprocess.CompletedProcess(args, 0, json.dumps([assets]))
         if command == ("release", "edit"):
-            assert len(assets) == 3 and "--draft=false" in args
+            assert [asset["name"] for asset in assets] == expected and "--draft=false" in args
             state["draft"] = False
         return subprocess.CompletedProcess(args, 0, "")
 
     monkeypatch.setattr(subprocess, "run", github)
     args = (archives, plan, "v" + release["version"](), "owner/repo", COMMIT)
     release["publish"](*args)
-    assert not state["draft"] and len(assets) == 3
+    assert not state["draft"] and [asset["name"] for asset in assets] == expected
     assert calls.count(("release", "upload")) == calls.count(("release", "edit")) == 1
     release["publish"](*args)
     assert calls.count(("release", "upload")) == calls.count(("release", "edit")) == 1
@@ -92,3 +121,20 @@ def test_release_publishes_only_after_github_reports_matching_assets(tmp_path, m
     state["commit"] = "b" * 40
     with pytest.raises(ValueError, match="no longer points"):
         release["publish"](*args)
+
+
+def test_optional_native_upload_requires_original_approved_archives(tmp_path):
+    archives, reports, plan = build_plan(tmp_path)
+    (archives / release["ARCHIVES"][0]).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="verified native build"):
+        release["prepare"](reports, plan, COMMIT, archives, desktop=True)
+    assert len(release["verify"](archives, plan, COMMIT)) == 3
+
+
+def test_release_rejects_bundled_qt_in_the_python_wheel(tmp_path):
+    archives, _reports, _plan = build_plan(tmp_path)
+    wheel_name, _ = release["package_names"]()
+    with ZipFile(archives / wheel_name, "a") as wheel:
+        wheel.writestr("polymorph/libQt6Core.so.6", b"fixture")
+    with pytest.raises(ValueError, match="unexpected files"):
+        release["check_packages"](archives)

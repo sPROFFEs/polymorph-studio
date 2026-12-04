@@ -65,7 +65,9 @@ The core also provides commands without a GUI installation:
 
 ## Executables and releases
 
-Published distributions will appear in [GitHub Releases](https://github.com/sPROFFEs/polymorph-studio/releases) after verification and redistribution review. The workflows build a Windows x86-64 ZIP with an executable and its supporting files, and a Linux x86-64 tarball. Extract the entire archive and launch the executable from its directory. Driver installation is separate. The native builds are unsigned. See [building releases](docs/releases.md) to create and verify a local archive.
+Tagged releases publish an installable Python wheel, a source archive and SHA-256 checksums. Install the wheel with the `gui` extra to use the desktop with your local Python installation. [GitHub Releases](https://github.com/sPROFFEs/polymorph-studio/releases) · [Installation from a release](docs/releases.md#install-from-a-release)
+
+The workflows also build unsigned Windows and Linux x86-64 desktop archives. Those archives are attached when redistribution of the bundled Qt runtime has been approved. Extract the entire archive and launch the executable from its directory. Driver installation is separate. [Native build instructions](docs/releases.md#local-native-archive)
 
 ## Current limits
 
