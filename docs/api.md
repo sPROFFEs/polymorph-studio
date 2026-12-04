@@ -26,6 +26,12 @@ Frame.data is immutable. Span.start is zero-based and Span.end is exclusive. A m
 
 `Frame.capture` holds capture provenance. It contains packet comments, flags and a reported drop count when present. Its optional interface record describes the source section and interface index, snapshot length, description, comments and FCS length. PCAPNG export preserves supported options and can renumber interfaces. `export_capture(path, frames, allow_metadata_loss=True)` permits dropping supported PCAPNG-only options when writing classic PCAP. An explicitly recorded, byte-aligned FCS maps to a span when the captured frame is complete. `validate` checks and can repair a recorded four-byte Ethernet CRC. Other FCS formats produce an unavailable result.
 
+## Capture statistics and TCP previews
+
+`capture_statistics(rows)` in `polymorph.core.statistics` accepts a sequence of frame metadata and `PacketInfo` pairs. It returns directional endpoint totals, protocol and conversation totals, and up to 72 timeline intervals. Timeline boundaries are in Unix nanoseconds, with the upper boundary excluded. Gaps contribute empty intervals and frames without timestamps are counted separately. Byte totals use the recorded wire length. `export_statistics(path, report)` writes the complete version 1 JSON report atomically.
+
+`tcp_stream(frames, source, destination)` in `polymorph.core.analysis` returns the observed payload chunks for one TCP direction. The default preview holds up to 1 MiB of payload. A `StreamContribution` identifies the observed stream offset, the source frame number, the physical `Span`, and the index of the output chunk. Contributions cover the emitted bytes. Retransmitted and conflicting bytes are tracked as overlap counts and only contribute new ranges when they extend the preview. The preview rejects an ambiguous sequence window and distinct visible SYN sequence numbers for the same direction. Packets without a visible handshake can still mix distinct connections with reused endpoints.
+
 ## Protocol definitions
 
 ProtocolTemplate.from_json(source) validates a version 1 document. Its apply(data) method resolves the field spans and values for a particular buffer. An expression may reference earlier uint fields and use signed constants, parentheses, addition, subtraction, multiplication, integer division and remainder. Fields accept uint, bytes, hex, text, ipv4, ipv6 and mac. The endian property is big or little. Numeric masks can use decimal or a hex string. Enum keys are decimal integers.

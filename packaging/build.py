@@ -118,6 +118,7 @@ def build() -> None:
         "docs/images/conversations.png",
         "docs/images/protocol-samples.png",
         "docs/images/capture-provenance.png",
+        "docs/images/traffic-timeline.png",
         "packaging/THIRD_PARTY.md",
     ):
         destination = package / file

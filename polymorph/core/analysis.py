@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
-from polymorph.core.frames import Frame, PacketInfo
+from polymorph.core.frames import Frame, PacketInfo, Span
 
 Endpoint = tuple[str, int]
 FlowKey = tuple[str, Endpoint, Endpoint]
@@ -136,12 +136,21 @@ def inspect_payload(data: bytes) -> dict[str, str]:
 
 
 @dataclass(frozen=True, slots=True)
+class StreamContribution:
+    offset: int
+    frame_number: int
+    span: Span
+    chunk_index: int
+
+
+@dataclass(frozen=True, slots=True)
 class Stream:
     chunks: tuple[tuple[int, bytes], ...]
     gaps: int
     overlap_bytes: int
     conflicting_bytes: int
     clipped: bool
+    contributions: tuple[StreamContribution, ...] = ()
 
 
 def tcp_stream(
@@ -150,7 +159,9 @@ def tcp_stream(
     """Preview a single direction. Sequence positions are relative to the first seen segment."""
     from polymorph.core.decode import decode
 
-    segments: list[tuple[int, int, bytes]] = []
+    if limit <= 0:
+        raise ValueError("The TCP preview byte limit must be positive")
+    segments: list[tuple[int, int, Span, bytes]] = []
     first: int | None = None
     syn: int | None = None
     budget = 0
@@ -180,21 +191,35 @@ def tcp_stream(
         if first is None:
             first = sequence
         offset = ((sequence - first + (1 << 31)) % (1 << 32)) - (1 << 31)
-        data = summary.payload.read(frame.data)
-        if budget + len(data) > limit * 4 or len(segments) >= 32768:
+        room = limit * 4 - budget
+        if not room or len(segments) >= 32768:
             clipped = True
             break
-        budget += len(data)
-        segments.append((offset, frame.number, data))
-    segments.sort()
+        span = Span(summary.payload.start, min(summary.payload.size, room))
+        data = span.read(frame.data)
+        budget += span.size
+        segments.append((offset, frame.number, span, data))
+        if span.size < summary.payload.size:
+            clipped = True
+            break
+    segments.sort(key=lambda row: (row[0], row[1]))
+    if (
+        segments
+        and max(offset + span.size for offset, _, span, _ in segments) - segments[0][0] >= 1 << 31
+    ):
+        raise ValueError("The TCP sequence range is too wide to order unambiguously")
     blocks: list[tuple[int, bytearray]] = []
+    contributions = []
     missing = overlaps = conflicts = used = 0
-    for offset, _number, data in segments:
+    for offset, number, span, data in segments:
         if not blocks:
             blocks.append((offset, bytearray()))
         start, previous = blocks[-1]
         end = start + len(previous)
         if offset > end:
+            if used == limit:
+                clipped = True
+                break
             missing += offset - end
             blocks.append((offset, bytearray()))
             previous, end = blocks[-1][1], offset
@@ -205,11 +230,15 @@ def tcp_stream(
             conflicts += sum(
                 left != right for left, right in zip(previous[pos : pos + overlap], data[:overlap])
             )
-        append = data[overlap:]
-        room = limit - used
-        previous.extend(append[:room])
-        used += len(append[:room])
-        if len(append) > room:
+        available = span.size - overlap
+        take = min(available, limit - used)
+        if take:
+            previous.extend(data[overlap : overlap + take])
+            contributions.append(
+                StreamContribution(end, number, Span(span.start + overlap, take), len(blocks) - 1)
+            )
+            used += take
+        if take < available:
             clipped = True
             break
     return Stream(
@@ -218,4 +247,5 @@ def tcp_stream(
         overlaps,
         conflicts,
         clipped,
+        tuple(contributions),
     )

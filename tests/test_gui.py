@@ -166,6 +166,69 @@ def test_grouping_and_conversation_navigation(tmp_path, capture):
     window.close()
 
 
+def test_statistics_timeline_and_tcp_source_navigation(tmp_path, capture, monkeypatch):
+    import json
+
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QFileDialog
+
+    app = QApplication.instance() or QApplication([])
+    window = Window(QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
+    window.show()
+    assert window.open_path(capture)
+    drain(app, lambda: window.selected_frame is not None)
+    window.flows()
+    drain(app, lambda: window.statistics_panel.report is not None)
+    panel = window.statistics_panel
+    stats = panel.report
+    assert stats.frames == 4 and len(stats.timeline) > 1
+
+    panel.tabs.setCurrentWidget(panel.protocols)
+    panel.protocols.select_record(
+        next(row for row, item in enumerate(stats.protocols) if item.protocol == "UDP")
+    )
+    panel.show_packets.click()
+    assert [window.proxy.index(row, 0).data() for row in range(window.proxy.rowCount())] == [1, 4]
+    window.clear_scope_button.click()
+    assert window.proxy.rowCount() == 4
+
+    panel.tabs.setCurrentIndex(3)
+    bucket = max(index for index, item in enumerate(stats.timeline) if item.frames)
+    panel.metric.setCurrentIndex(1)
+    app.processEvents()
+    plot = panel.chart.plot()
+    point = QPointF(
+        plot.left() + (bucket + 0.5) * plot.width() / len(stats.timeline), plot.center().y()
+    )
+    QTest.mouseClick(panel.chart, Qt.MouseButton.LeftButton, pos=point.toPoint())
+    assert panel.chart.selected == bucket
+    assert panel.chart.values[bucket] == stats.timeline[bucket].wire_bytes
+    assert panel.timeline.record(panel.timeline.currentIndex()) == stats.timeline[bucket]
+    panel.show_packets.click()
+    assert window.proxy.rowCount() == stats.timeline[bucket].frames
+    window.clear_scope_button.click()
+
+    target = tmp_path / "capture-report"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(target), "JSON (*.json)"))
+    panel.export.click()
+    drain(app, lambda: "statistics-export" not in window.pending_jobs)
+    assert json.loads(target.with_suffix(".json").read_text(encoding="utf-8"))["frames"] == 4
+
+    window.packets.setCurrentIndex(window.proxy.index(0, 0))
+    drain(app, lambda: window.selected_frame is not None and window.selected_frame.number == 1)
+    tcp = next(flow for flow in stats.conversations if flow.protocol == "TCP")
+    window.open_stream(tcp.a, tcp.b)
+    drain(app, lambda: window.stream_panel.stream is not None)
+    stream_panel = window.stream_panel
+    assert stream_panel.stream.contributions[0].frame_number == 2
+    assert "engineering" in stream_panel.bytes.toPlainText()
+    stream_panel.inspect.click()
+    drain(app, lambda: window.selected_frame is not None and window.selected_frame.number == 2)
+    assert window.bytes.selected_span() == Span(82, 11)
+    assert window.close()
+
+
 def test_completion_preserves_expression_and_cursor():
     from PySide6.QtWidgets import QLineEdit
 

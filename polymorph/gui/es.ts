@@ -1397,16 +1397,8 @@
             <translation>Seleccionar dirección</translation>
         </message>
         <message>
-            <source>TCP stream preview</source>
-            <translation>Vista previa del flujo TCP</translation>
-        </message>
-        <message>
             <source>Stream summary</source>
             <translation>Resumen del flujo</translation>
-        </message>
-        <message>
-            <source>Stream bytes</source>
-            <translation>Bytes del flujo</translation>
         </message>
         <message>
             <source>Changes</source>
@@ -1443,14 +1435,6 @@
         <message>
             <source>Use temporary disk storage from the start</source>
             <translation>Usar almacenamiento temporal en disco desde el inicio</translation>
-        </message>
-        <message>
-            <source>Clear conversation</source>
-            <translation>Borrar selección de conversación</translation>
-        </message>
-        <message>
-            <source>Show packets from all conversations</source>
-            <translation>Mostrar paquetes de todas las conversaciones</translation>
         </message>
         <message>
             <source>Group packet table</source>
@@ -1564,6 +1548,50 @@
             <source>Include workspace notes as PCAPNG comments for timestamped packets? Notes on packets without timestamps will stay in the project.</source>
             <translation>¿Incluir en PCAPNG las notas de los paquetes con marca de tiempo? Las notas de los paquetes sin marca de tiempo se quedarán en el proyecto.</translation>
         </message>
+        <message>
+            <source>Clear analysis filter</source>
+            <translation>Quitar filtro de análisis</translation>
+        </message>
+        <message>
+            <source>Remove the filter applied from analysis results</source>
+            <translation>Quitar el filtro aplicado desde los resultados del análisis</translation>
+        </message>
+        <message>
+            <source>Capture Statistics</source>
+            <translation>Estadísticas de captura</translation>
+        </message>
+        <message>
+            <source>TCP Stream</source>
+            <translation>Flujo TCP</translation>
+        </message>
+        <message>
+            <source>Undecoded</source>
+            <translation>Sin decodificar</translation>
+        </message>
+        <message>
+            <source>Selected timeline interval</source>
+            <translation>Intervalo seleccionado de la línea temporal</translation>
+        </message>
+        <message>
+            <source>Untimestamped packets</source>
+            <translation>Paquetes sin marca de tiempo</translation>
+        </message>
+        <message>
+            <source>Export capture statistics</source>
+            <translation>Exportar estadísticas de captura</translation>
+        </message>
+        <message>
+            <source>First 32768 stream bytes</source>
+            <translation>Primeros 32768 bytes del flujo</translation>
+        </message>
+        <message>
+            <source>Clear the packet filter to inspect this stream frame.</source>
+            <translation>Quita el filtro para inspeccionar esta trama del flujo.</translation>
+        </message>
+        <message>
+            <source>The working copy differs in this range. The TCP preview uses original bytes.</source>
+            <translation>La copia de trabajo difiere en este tramo. La vista TCP usa los bytes originales.</translation>
+        </message>
     </context>
     <context>
         <name>CaptureFields</name>
@@ -1634,6 +1662,191 @@
         <message>
             <source>Capture metadata</source>
             <translation>Metadatos de captura</translation>
+        </message>
+    </context>
+    <context>
+        <name>StatisticsPanel</name>
+        <message>
+            <source>Conversations</source>
+            <translation>Conversaciones</translation>
+        </message>
+        <message>
+            <source>Endpoints</source>
+            <translation>Extremos</translation>
+        </message>
+        <message>
+            <source>Address</source>
+            <translation>Dirección</translation>
+        </message>
+        <message>
+            <source>Sent frames</source>
+            <translation>Tramas enviadas</translation>
+        </message>
+        <message>
+            <source>Received frames</source>
+            <translation>Tramas recibidas</translation>
+        </message>
+        <message>
+            <source>Sent wire bytes</source>
+            <translation>Bytes enviados en el enlace</translation>
+        </message>
+        <message>
+            <source>Received wire bytes</source>
+            <translation>Bytes recibidos en el enlace</translation>
+        </message>
+        <message>
+            <source>Protocol statistics</source>
+            <translation>Estadísticas por protocolo</translation>
+        </message>
+        <message>
+            <source>Protocol</source>
+            <translation>Protocolo</translation>
+        </message>
+        <message>
+            <source>Frames</source>
+            <translation>Tramas</translation>
+        </message>
+        <message>
+            <source>Wire bytes</source>
+            <translation>Bytes en el enlace</translation>
+        </message>
+        <message>
+            <source>Undecoded</source>
+            <translation>Sin decodificar</translation>
+        </message>
+        <message>
+            <source>Protocols</source>
+            <translation>Protocolos</translation>
+        </message>
+        <message>
+            <source>Timeline metric</source>
+            <translation>Métrica de la línea temporal</translation>
+        </message>
+        <message>
+            <source>Timeline intervals</source>
+            <translation>Intervalos de la línea temporal</translation>
+        </message>
+        <message>
+            <source>Start (s)</source>
+            <translation>Inicio (s)</translation>
+        </message>
+        <message>
+            <source>End (s, exclusive)</source>
+            <translation>Fin (s, excluido)</translation>
+        </message>
+        <message>
+            <source>Show packets with no capture timestamp</source>
+            <translation>Mostrar paquetes sin marca de tiempo</translation>
+        </message>
+        <message>
+            <source>Timeline</source>
+            <translation>Línea temporal</translation>
+        </message>
+        <message>
+            <source>Show packets</source>
+            <translation>Mostrar paquetes</translation>
+        </message>
+        <message>
+            <source>Filter packets using the selected report row</source>
+            <translation>Filtrar paquetes según la fila seleccionada</translation>
+        </message>
+        <message>
+            <source>Export statistics…</source>
+            <translation>Exportar estadísticas…</translation>
+        </message>
+        <message>
+            <source>Save the complete statistics report as JSON</source>
+            <translation>Guardar el informe completo de estadísticas en JSON</translation>
+        </message>
+        <message>
+            <source>Untimestamped (%1)</source>
+            <translation>Sin marca de tiempo (%1)</translation>
+        </message>
+        <message>
+            <source>Seconds since %1 UTC</source>
+            <translation>Segundos desde %1 UTC</translation>
+        </message>
+        <message>
+            <source>No capture timestamps are available.</source>
+            <translation>Esta captura no tiene marcas de tiempo.</translation>
+        </message>
+        <message>
+            <source>Snapshot of %1 frames</source>
+            <translation>Estadísticas de %1 tramas</translation>
+        </message>
+        <message>
+            <source>Run Endpoints and Conversations to calculate statistics.</source>
+            <translation>Usa Extremos y conversaciones para calcular las estadísticas.</translation>
+        </message>
+    </context>
+    <context>
+        <name>StreamPanel</name>
+        <message>
+            <source>Show source frame</source>
+            <translation>Mostrar trama de origen</translation>
+        </message>
+        <message>
+            <source>Highlight the original bytes contributed by this frame</source>
+            <translation>Resaltar los bytes aportados por esta trama</translation>
+        </message>
+        <message>
+            <source>TCP byte sources</source>
+            <translation>Origen de los bytes TCP</translation>
+        </message>
+        <message>
+            <source>Stream offset</source>
+            <translation>Desplazamiento en el flujo</translation>
+        </message>
+        <message>
+            <source>Range</source>
+            <translation>Tramo</translation>
+        </message>
+        <message>
+            <source>Frame</source>
+            <translation>Trama</translation>
+        </message>
+        <message>
+            <source>Frame offset</source>
+            <translation>Desplazamiento en la trama</translation>
+        </message>
+        <message>
+            <source>Bytes</source>
+            <translation>Bytes</translation>
+        </message>
+        <message>
+            <source>Selected contribution bytes</source>
+            <translation>Bytes aportados por la trama seleccionada</translation>
+        </message>
+        <message>
+            <source>Select a TCP direction in Capture Statistics.</source>
+            <translation>Selecciona un sentido TCP en Estadísticas de captura.</translation>
+        </message>
+        <message>
+            <source>%1 continuous ranges · %2 missing bytes · %3 overlapping bytes (%4 conflicting).</source>
+            <translation>%1 tramos contiguos · %2 bytes ausentes · %3 bytes solapados (%4 en conflicto).</translation>
+        </message>
+        <message>
+            <source>Offsets are relative to the first captured payload segment. Bytes outside the observed sequence range are unknown.</source>
+            <translation>Los desplazamientos son relativos al primer segmento capturado con datos. Se desconocen los bytes fuera del intervalo observado.</translation>
+        </message>
+        <message>
+            <source>The preview reached its byte or segment limit.</source>
+            <translation>La vista alcanzó el límite de bytes o segmentos.</translation>
+        </message>
+        <message>
+            <source>Showing the first 4096 bytes of this contribution.</source>
+            <translation>Se muestran los primeros 4096 bytes aportados por esta trama.</translation>
+        </message>
+        <message>
+            <source>This direction has no captured TCP payload bytes.</source>
+            <translation>La captura no contiene datos TCP en este sentido.</translation>
+        </message>
+    </context>
+    <context>
+        <name>TimelineChart</name>
+        <message>
+            <source>Traffic timeline chart. Use the interval table for keyboard navigation.</source>
+            <translation>Gráfico temporal del tráfico. Usa la tabla de intervalos para navegar con el teclado.</translation>
         </message>
     </context>
 </TS>

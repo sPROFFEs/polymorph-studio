@@ -1,9 +1,6 @@
 """Virtual tables for protocol sample validation and byte comparisons."""
 
-from collections.abc import Callable, Sequence
-from typing import Any
-
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -19,35 +16,7 @@ from PySide6.QtWidgets import (
 from polymorph.core.frames import Span
 from polymorph.core.sample_layout import ByteRegion, FieldVariation, LayoutComparison, SampleStatus
 from polymorph.gui.inspectors import compact_table
-
-
-class ComparisonModel(QAbstractTableModel):
-    def __init__(self, headers: list[str], render: Callable[[Any], tuple]) -> None:
-        super().__init__()
-        self.headers = headers
-        self.render = render
-        self.rows: Sequence = ()
-
-    def set_rows(self, rows: Sequence) -> None:
-        self.beginResetModel()
-        self.rows = rows
-        self.endResetModel()
-
-    def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.rows)
-
-    def columnCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.headers)
-
-    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
-        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
-            return self.headers[section]
-        return None
-
-    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if index.isValid() and role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
-            return self.render(self.rows[index.row()])[index.column()]
-        return None
+from polymorph.gui.report_table import ReportModel
 
 
 class ProtocolSamplesPanel(QWidget):
@@ -111,7 +80,7 @@ class ProtocolSamplesPanel(QWidget):
         self.set_comparison(None)
 
     def add_table(self, label, headers, render, widths, activate):
-        model = ComparisonModel(headers, render)
+        model = ReportModel(headers, render, self)
         table = QTableView(self)
         table.setAccessibleName(label)
         table.setModel(model)

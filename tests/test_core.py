@@ -289,7 +289,7 @@ def test_tcp_direction_reports_gaps_and_overlap():
 
     source, destination = ("192.0.2.10", 1234), ("192.0.2.20", 80)
     frames = []
-    for number, (sequence, body) in enumerate(((110, b"aa"), (100, b"hello"), (103, b"lP")), 1):
+    for number, (sequence, body) in enumerate(((110, b"aa"), (100, b"hello"), (103, b"lP!")), 1):
         wire = bytes(
             Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
             / IP(src=source[0], dst=destination[0])
@@ -298,9 +298,41 @@ def test_tcp_direction_reports_gaps_and_overlap():
         )
         frames.append(Frame(number, None, 1, len(wire), wire))
     preview = tcp_stream(frames, source, destination)
-    assert preview.chunks == ((-10, b"hello"), (0, b"aa"))
-    assert (preview.gaps, preview.overlap_bytes, preview.conflicting_bytes) == (5, 2, 1)
-    assert tcp_stream(frames, source, destination, limit=1).clipped
+    assert preview.chunks == ((-10, b"hello!"), (0, b"aa"))
+    assert (preview.gaps, preview.overlap_bytes, preview.conflicting_bytes) == (4, 2, 1)
+    assert [
+        (part.offset, part.chunk_index, part.frame_number) for part in preview.contributions
+    ] == [(-10, 0, 2), (-5, 0, 3), (0, 1, 1)]
+    assert [
+        part.span.read(frames[part.frame_number - 1].data) for part in preview.contributions
+    ] == [b"hello", b"!", b"aa"]
+    assert preview.contributions[1].span == Span(56, 1)
+    limited = tcp_stream(frames, source, destination, limit=1)
+    assert limited.clipped and limited.chunks == ((-10, b"h"),)
+
+
+def test_tcp_direction_handles_sequence_wrap_and_ambiguous_ranges():
+    from scapy.all import IP, TCP, Raw
+
+    from polymorph.core.analysis import tcp_stream
+
+    source, destination = ("192.0.2.10", 1234), ("192.0.2.20", 80)
+
+    def frame(number, sequence, flags, body):
+        data = bytes(
+            IP(src=source[0], dst=destination[0])
+            / TCP(sport=source[1], dport=destination[1], flags=flags, seq=sequence)
+            / Raw(body)
+        )
+        return Frame(number, None, 228, len(data), data)
+
+    before_wrap = frame(2, 0xFFFFFFFE, "S", b"x")
+    after_wrap = frame(1, 0, "A", b"y")
+    preview = tcp_stream((after_wrap, before_wrap), source, destination)
+    assert preview.chunks == ((-1, b"xy"),)
+    assert [item.frame_number for item in preview.contributions] == [2, 1]
+    with pytest.raises(ValueError, match="too wide"):
+        tcp_stream((after_wrap, frame(3, 0x80000000, "A", b"z")), source, destination)
 
 
 def test_python_output_cap():

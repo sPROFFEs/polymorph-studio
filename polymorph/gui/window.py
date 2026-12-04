@@ -7,7 +7,7 @@ import queue
 import subprocess
 from collections import Counter, OrderedDict
 from dataclasses import asdict, replace
-from itertools import groupby
+from itertools import groupby, islice
 from pathlib import Path
 from threading import Thread
 
@@ -52,7 +52,7 @@ from polymorph.backends.wireshark import (
     interfaces,
     validate_capture_filter,
 )
-from polymorph.core.analysis import conversations, inspect_payload, tcp_stream
+from polymorph.core.analysis import inspect_payload, tcp_stream
 from polymorph.core.decode import decode
 from polymorph.core.diagnostics import diagnostics
 from polymorph.core.editing import WorkingCopy
@@ -67,6 +67,7 @@ from polymorph.core.sample_layout import (
     compare_layout,
 )
 from polymorph.core.sessions import save_session
+from polymorph.core.statistics import capture_statistics, export_statistics
 from polymorph.core.storage import (
     MAX_FRAMES,
     MAX_SPOOL_MEMORY_BYTES,
@@ -87,6 +88,8 @@ from polymorph.gui.icons import toolbar_icon
 from polymorph.gui.inspectors import BytesPanel, FieldEditor, PacketTree, compact_table
 from polymorph.gui.models import HEADERS, SORT, PacketModel
 from polymorph.gui.protocol_samples import ProtocolSamplesPanel
+from polymorph.gui.statistics import StatisticsPanel
+from polymorph.gui.tcp_stream import StreamPanel
 from polymorph.gui.tools import DefinitionPanel, PythonPanel, TextViews
 from polymorph.gui.workspace import Workspace, capture_export_frames, capture_row, read_workspace
 
@@ -100,7 +103,7 @@ class PacketFilter(QSortFilterProxyModel):
     def __init__(self):
         super().__init__()
         self.matches = None
-        self.conversation = None
+        self.analysis_scope = None
         self.grouping = "none"
         self.hide_ignored = False
         self.setSortRole(SORT)
@@ -111,7 +114,7 @@ class PacketFilter(QSortFilterProxyModel):
         return (
             (not self.hide_ignored or not entry.flags & 4)
             and (self.matches is None or entry.frame.number in self.matches)
-            and (self.conversation is None or frame.flow == self.conversation)
+            and (self.analysis_scope is None or self.analysis_scope(frame))
         )
 
     def lessThan(self, left, right):
@@ -142,6 +145,7 @@ class Window(QMainWindow):
         self.protocol_definition = None
         self.protocol_navigation = None
         self.protocol_request_id = 0
+        self.stream_navigation = None
         self.workspace_limits = self.preferences_limits()
         self.capture = None
         self.capture_setup = None
@@ -161,6 +165,7 @@ class Window(QMainWindow):
         self.selected_frame = None
         self.active_field = None
         self.current_fields = ()
+        self.last_flows = ()
         self.syncing = False
         self.tshark = executable("tshark") is not None
         self.dumpcap = executable("dumpcap") is not None
@@ -248,11 +253,13 @@ class Window(QMainWindow):
         bar.addWidget(self.filter_entry, 1)
         bar.addWidget(self.filter_apply)
         bar.addWidget(reset)
-        self.clear_conversation_button = QPushButton(self.tr("Clear conversation"))
-        self.clear_conversation_button.setToolTip(self.tr("Show packets from all conversations"))
-        self.clear_conversation_button.clicked.connect(lambda: self.filter_conversation(None))
-        self.clear_conversation_button.hide()
-        bar.addWidget(self.clear_conversation_button)
+        self.clear_scope_button = QPushButton(self.tr("Clear analysis filter"))
+        self.clear_scope_button.setToolTip(
+            self.tr("Remove the filter applied from analysis results")
+        )
+        self.clear_scope_button.clicked.connect(lambda: self.set_analysis_scope(None))
+        self.clear_scope_button.hide()
+        bar.addWidget(self.clear_scope_button)
         layout.addLayout(bar)
         layout.addWidget(self.packets)
         self.setCentralWidget(central)
@@ -310,12 +317,12 @@ class Window(QMainWindow):
         inspector = self.setup_dock(
             self.tr("Packet Inspector"), "inspector", self.tree, AREA.BottomDockWidgetArea
         )
-        hex_dock = self.setup_dock(
+        self.hex_dock = self.setup_dock(
             self.tr("Hex Editor"), "hex", self.bytes, AREA.BottomDockWidgetArea
         )
-        self.splitDockWidget(inspector, hex_dock, Qt.Orientation.Horizontal)
-        self.resizeDocks([inspector, hex_dock], [680, 720], Qt.Orientation.Horizontal)
-        self.resizeDocks([inspector, hex_dock], [350, 350], Qt.Orientation.Vertical)
+        self.splitDockWidget(inspector, self.hex_dock, Qt.Orientation.Horizontal)
+        self.resizeDocks([inspector, self.hex_dock], [680, 720], Qt.Orientation.Horizontal)
+        self.resizeDocks([inspector, self.hex_dock], [350, 350], Qt.Orientation.Vertical)
         self.field_editor = FieldEditor()
         self.field_editor.edited.connect(self.edited)
         self.payload = TextViews()
@@ -323,6 +330,11 @@ class Window(QMainWindow):
         self.conversation_panel = ConversationPanel()
         self.conversation_panel.show_frames.connect(self.filter_conversation)
         self.conversation_panel.follow_direction.connect(self.open_stream)
+        self.statistics_panel = StatisticsPanel(self.conversation_panel)
+        self.statistics_panel.filter_requested.connect(self.filter_statistics)
+        self.statistics_panel.export_requested.connect(self.save_statistics)
+        self.stream_panel = StreamPanel()
+        self.stream_panel.inspect_requested.connect(self.inspect_stream_frame)
         self.protocol = DefinitionPanel("protocol")
         self.protocol.run_requested.connect(self.test_template)
         self.protocol.changed.connect(self.protocol_changed)
@@ -340,7 +352,8 @@ class Window(QMainWindow):
             (self.tr("Packet Editor"), "fields", self.field_editor),
             (self.tr("Payload Inspector"), "payload", self.payload),
             (self.tr("Analysis Results"), "analysis", self.analysis),
-            (self.tr("Conversations"), "conversations", self.conversation_panel),
+            (self.tr("Capture Statistics"), "conversations", self.statistics_panel),
+            (self.tr("TCP Stream"), "tcp_stream", self.stream_panel),
             (self.tr("Protocol Builder"), "protocol", self.protocol),
             (self.tr("Protocol Samples"), "protocol_samples", self.protocol_samples),
             (self.tr("Rule Builder"), "rules", self.rules),
@@ -630,11 +643,15 @@ class Window(QMainWindow):
             and "template-export" not in self.pending_jobs
         )
         self.flow_action.setEnabled(count and "flows" not in self.pending_jobs)
-        self.export_flow_action.setEnabled(
-            bool(getattr(self, "last_flows", ())) and "csv" not in self.pending_jobs
+        self.export_flow_action.setEnabled(bool(self.last_flows) and "csv" not in self.pending_jobs)
+        self.statistics_panel.export.setEnabled(
+            self.statistics_panel.report is not None
+            and "statistics-export" not in self.pending_jobs
         )
         self.stream_action.setEnabled(
-            count and bool(getattr(self, "last_flows", ())) and "stream" not in self.pending_jobs
+            count
+            and any(flow.protocol == "TCP" for flow in self.last_flows)
+            and "stream" not in self.pending_jobs
         )
         self.diff_action.setEnabled(selected and "compare" not in self.pending_jobs)
         self.repair_action.setEnabled(selected and can_edit and "checksum" not in self.pending_jobs)
@@ -724,11 +741,13 @@ class Window(QMainWindow):
         rows, metadata, path = workspace.rows, workspace.metadata, workspace.path
         self.workspace_revision += 1
         self.reset_protocol_samples()
+        self.stream_navigation = None
+        self.stream_panel.set_stream(None)
         self.workspace_limits = workspace.limits
         self.current = None
         self.copies.clear()
         self.last_flows = ()
-        self.conversation_panel.set_rows(())
+        self.statistics_panel.set_report(None)
         self.original_size = sum(row.entry.frame.captured_length for row in rows)
         self.working_size = sum(len(row.entry.working or b"") for row in rows)
         self.analysis.set_views({})
@@ -1069,8 +1088,8 @@ class Window(QMainWindow):
         self.filter_revision += 1
         self.filter_entry.setEditText("")
         self.proxy.matches = None
-        self.proxy.conversation = None
-        self.clear_conversation_button.hide()
+        self.proxy.analysis_scope = None
+        self.clear_scope_button.hide()
         self.proxy.invalidateFilter()
         if hasattr(self, "stats"):
             self.update_status()
@@ -1139,14 +1158,46 @@ class Window(QMainWindow):
         self.work("filter", matches, show)
 
     def filter_conversation(self, flow):
-        self.proxy.conversation = flow
-        self.clear_conversation_button.setVisible(flow is not None)
-        self.proxy.invalidateFilter()
-        if flow is not None:
-            protocol, a, b = flow
-            self.statusBar().showMessage(
-                f"{protocol} · {endpoint_label(a)} ↔ {endpoint_label(b)}", 5000
+        if flow is None:
+            self.set_analysis_scope(None)
+            return
+        protocol, a, b = flow
+        self.set_analysis_scope(
+            lambda row: row.flow == flow, f"{protocol} · {endpoint_label(a)} ↔ {endpoint_label(b)}"
+        )
+
+    def filter_statistics(self, kind, value):
+        if kind == "endpoint":
+            address = value.address
+            self.set_analysis_scope(
+                lambda row: address in (row.summary.source, row.summary.destination), address
             )
+        elif kind == "protocol":
+            protocol = value.protocol
+            self.set_analysis_scope(
+                lambda row: row.summary.protocol == protocol, protocol or self.tr("Undecoded")
+            )
+        elif kind == "interval":
+
+            def contains_timestamp(row):
+                timestamp = row.entry.frame.timestamp_ns
+                return timestamp is not None and value.start_ns <= timestamp < value.end_ns
+
+            self.set_analysis_scope(contains_timestamp, self.tr("Selected timeline interval"))
+        elif kind == "untimed":
+            self.set_analysis_scope(
+                lambda row: row.entry.frame.timestamp_ns is None, self.tr("Untimestamped packets")
+            )
+
+    def set_analysis_scope(self, predicate, label=""):
+        self.proxy.analysis_scope = predicate
+        self.clear_scope_button.setVisible(predicate is not None)
+        self.clear_scope_button.setToolTip(
+            label or self.tr("Remove the filter applied from analysis results")
+        )
+        self.proxy.invalidateFilter()
+        if label:
+            self.statusBar().showMessage(label, 5000)
         self.update_status()
 
     def set_grouping(self, key):
@@ -1222,6 +1273,8 @@ class Window(QMainWindow):
         if self.protocol_navigation is not None and self.protocol_navigation[1] is not reference:
             self.protocol_navigation = None
             self.protocol_request_id += 1
+        if self.stream_navigation is not None and self.stream_navigation[0] is not reference:
+            self.stream_navigation = None
         self.requested_frame = reference
         self.selected_frame = None
         self.active_field = None
@@ -1265,6 +1318,7 @@ class Window(QMainWindow):
             self.tree.set_fields(self.current_fields, self.working)
             self.bytes.reset(self.working)
             self.field_editor.set_field(None, self.working)
+            self.highlight_stream_source()
 
         self.work("selection", read, show)
 
@@ -1395,61 +1449,69 @@ class Window(QMainWindow):
         rows = tuple((row.entry.frame, row.summary) for row in self.model.rows)
 
         def calculate():
-            flows = tuple(
-                sorted(
-                    conversations(rows),
-                    key=lambda flow: flow.bytes_ab + flow.bytes_ba,
-                    reverse=True,
-                )
+            report = capture_statistics(rows)
+            details = (
+                "\n".join(
+                    f"{flow.protocol:4}  {endpoint_label(flow.a)} ↔ {endpoint_label(flow.b)}  "
+                    f"{flow.packets_ab}/{flow.packets_ba} frames  {flow.bytes_ab}/{flow.bytes_ba} B"
+                    for flow in report.conversations[:10000]
+                ),
+                "\n".join(
+                    f"{item.protocol:20} {item.frames:8} frames  {item.wire_bytes} B"
+                    for item in report.protocols
+                ),
+                "\n".join(
+                    f"{item.address:40} {item.sent_frames}/{item.received_frames} frames  "
+                    f"{item.sent_bytes}/{item.received_bytes} B"
+                    for item in report.endpoints[:10000]
+                ),
+                "\n".join(
+                    f"{item.start_ns}…{item.end_ns}  {item.frames} frames  {item.wire_bytes} B"
+                    for item in report.timeline
+                ),
             )
-            protocols = Counter(summary.protocol for _frame, summary in rows)
-            endpoints = Counter(
-                value
-                for _frame, summary in rows
-                for value in (summary.source, summary.destination)
-                if value
-            )
-            distribution = Counter(
-                frame.timestamp_ns // 1_000_000_000
-                for frame, _summary in rows
-                if frame.timestamp_ns is not None
-            )
-            return flows, protocols, endpoints, distribution
+            return report, details
 
-        def show(data):
+        def show(result):
             if revision != self.workspace_revision:
                 return
-            flows, protocols, endpoints, distribution = data
-            self.last_flows = flows
-            self.conversation_panel.set_rows(flows)
+            report, (flows, protocols, endpoints, distribution) = result
+            self.last_flows = report.conversations
+            self.statistics_panel.set_report(report)
             self.analysis.set_views(
                 {
-                    self.tr("Conversations"): "\n".join(
-                        f"{flow.protocol:4}  {flow.a[0]}:{flow.a[1]} ↔ {flow.b[0]}:{flow.b[1]}  "
-                        f"{flow.packets_ab}/{flow.packets_ba} frames  {flow.bytes_ab}/{flow.bytes_ba} B  "
-                        f"{(flow.last - flow.first) / 1e9:.6f}s"
-                        if flow.first is not None and flow.last is not None
-                        else f"{flow.protocol} {flow.a} ↔ {flow.b}  {flow.bytes_ab}/{flow.bytes_ba} B"
-                        for flow in flows[:10000]
-                    )
+                    self.tr("Conversations"): flows
                     or self.tr("No TCP or UDP conversations in this capture."),
-                    self.tr("Protocols"): "\n".join(
-                        f"{key:20} {value:8}" for key, value in protocols.most_common()
-                    ),
-                    self.tr("Endpoints"): "\n".join(
-                        f"{key:40} {value:8}" for key, value in endpoints.most_common(10000)
-                    ),
-                    self.tr("Timeline"): "\n".join(
-                        f"{key}  {value}" for key, value in sorted(distribution.items())[:10000]
-                    ),
+                    self.tr("Protocols"): protocols,
+                    self.tr("Endpoints"): endpoints,
+                    self.tr("Timeline"): distribution,
                 }
             )
-            self.reveal("conversations") if flows else self.reveal("analysis")
+            self.reveal("conversations")
 
         self.work("flows", calculate, show)
 
+    def save_statistics(self):
+        report = self.statistics_panel.report
+        if report is None or "statistics-export" in self.pending_jobs:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self, self.tr("Export capture statistics"), "capture-statistics.json", "JSON (*.json)"
+        )
+        if not filename:
+            return
+        path = Path(filename)
+        if not path.suffix:
+            path = path.with_suffix(".json")
+
+        def write():
+            export_statistics(path, report)
+            return str(path)
+
+        self.work("statistics-export", write, lambda name: self.statusBar().showMessage(name, 5000))
+
     def save_flows(self):
-        if not hasattr(self, "last_flows"):
+        if not self.last_flows:
             return
         path, _ = QFileDialog.getSaveFileName(
             self, self.tr("Export Conversations"), "conversations.csv", "CSV (*.csv)"
@@ -1459,7 +1521,10 @@ class Window(QMainWindow):
         flows = self.last_flows
 
         def write():
-            with Path(path).open("w", newline="", encoding="utf-8") as file:
+            with (
+                atomic_path(Path(path)) as temporary,
+                temporary.open("w", newline="", encoding="utf-8") as file,
+            ):
                 writer = csv.writer(file)
                 writer.writerow(
                     (
@@ -1497,8 +1562,7 @@ class Window(QMainWindow):
     def follow_tcp(self):
         choices = [
             (source, destination)
-            for flow in getattr(self, "last_flows", ())[:5000]
-            if flow.protocol == "TCP"
+            for flow in islice((item for item in self.last_flows if item.protocol == "TCP"), 5000)
             for source, destination in ((flow.a, flow.b), (flow.b, flow.a))
         ]
         if not choices:
@@ -1519,29 +1583,68 @@ class Window(QMainWindow):
         flow = ("TCP", a, b)
         frames = tuple(row.entry.frame for row in self.model.rows if row.flow == flow)
 
-        def show(result):
+        def calculate():
+            result = tcp_stream((frame.load() for frame in frames), source, destination)
+            remaining = 32768
+            sections = []
+            for offset, data in result.chunks:
+                if not remaining:
+                    break
+                sample = data[:remaining]
+                sections.append(f"[{offset:+d}] {sample.hex(' ')}")
+                remaining -= len(sample)
+            return result, "\n".join(sections)
+
+        def show(data):
             if revision != self.workspace_revision:
                 return
-            header = self.tr("TCP stream preview") + f"\n{label}\n"
-            summary = (
-                f"{len(result.chunks)} continuous ranges · {result.gaps} missing bytes · "
-                f"{result.overlap_bytes} overlapping bytes ({result.conflicting_bytes} different).\n"
-                "Positions are relative to the first observed payload segment. "
-                "Completeness beyond the observed sequence range is unknown."
-            )
-            if result.clipped:
-                summary += "\nPreview reached its byte or segment limit."
-            sections = "\n".join(f"[{offset:+d}] {data.hex(' ')}" for offset, data in result.chunks)
+            result, sections = data
+            self.stream_panel.set_stream(result, label)
             self.analysis.set_views(
-                {self.tr("Stream summary"): header + summary, self.tr("Stream bytes"): sections}
+                {
+                    self.tr("Stream summary"): self.stream_panel.summary.text(),
+                    self.tr("First 32768 stream bytes"): sections,
+                }
             )
-            self.reveal("analysis")
+            self.reveal("tcp_stream")
 
-        self.work(
-            "stream",
-            lambda: tcp_stream((frame.load() for frame in frames), source, destination),
-            show,
-        )
+        self.work("stream", calculate, show)
+
+    def inspect_stream_frame(self, number, span):
+        for row, item in enumerate(self.model.rows):
+            if item.entry.frame.number == number:
+                break
+        else:
+            return
+        index = self.proxy.mapFromSource(self.model.index(row, 0))
+        if not index.isValid():
+            self.statusBar().showMessage(
+                self.tr("Clear the packet filter to inspect this stream frame."), 5000
+            )
+            return
+        self.stream_navigation = (item.entry.frame, span)
+        self.packets.setCurrentIndex(index)
+        self.packets.scrollTo(index)
+        self.highlight_stream_source()
+
+    def highlight_stream_source(self):
+        if self.stream_navigation is None:
+            return
+        reference, span = self.stream_navigation
+        if reference is not self.selected_frame:
+            return
+        self.stream_navigation = None
+        self.hex_dock.show()
+        self.hex_dock.raise_()
+        self.byte_changed(span.start)
+        self.bytes.show_span(span)
+        if span.read(self.working.data) != span.read(self.working.original):
+            self.statusBar().showMessage(
+                self.tr(
+                    "The working copy differs in this range. The TCP preview uses original bytes."
+                ),
+                5000,
+            )
 
     def compare(self):
         if self.current is None:
