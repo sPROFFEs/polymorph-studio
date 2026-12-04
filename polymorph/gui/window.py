@@ -1524,14 +1524,14 @@ class Window(QMainWindow):
 
     def scan_neighbors(self):
         revision = self.workspace_revision
-        candidates = tuple(
-            row.entry.frame
-            for row in self.model.rows
-            if row.entry.frame.link_type == 1 and row.summary.protocol in ("ARP", "ICMPv6")
-        )
+        rows = tuple(self.model.rows)
 
         def find():
-            return audit_neighbors(frame.load() for frame in candidates)
+            return audit_neighbors(
+                row.entry.frame.load()
+                for row in rows
+                if row.entry.frame.link_type == 1 and row.summary.protocol in ("ARP", "ICMPv6")
+            )
 
         def show(report):
             if revision != self.workspace_revision:
