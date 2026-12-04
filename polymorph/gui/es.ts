@@ -722,6 +722,153 @@
         </message>
     </context>
     <context>
+        <name>ProvisioningAuditPanel</name>
+        <message>
+            <source>Analyze capture</source>
+            <translation>Analizar captura</translation>
+        </message>
+        <message>
+            <source>Review DHCPv4 and IPv6 router announcements in the capture</source>
+            <translation>Revisar los anuncios DHCPv4 y de routers IPv6 de la captura</translation>
+        </message>
+        <message>
+            <source>Open evidence frame</source>
+            <translation>Abrir trama de evidencia</translation>
+        </message>
+        <message>
+            <source>Open the latest frame and highlight the selected value</source>
+            <translation>Abrir la última trama y resaltar el valor seleccionado</translation>
+        </message>
+        <message>
+            <source>Open earlier variant</source>
+            <translation>Abrir variante anterior</translation>
+        </message>
+        <message>
+            <source>Compare with the first observed configuration for this advertiser</source>
+            <translation>Comparar con la primera configuración observada de este anunciante</translation>
+        </message>
+        <message>
+            <source>Export provisioning audit…</source>
+            <translation>Exportar auditoría de configuración de red…</translation>
+        </message>
+        <message>
+            <source>Save observed configurations and frame references as JSON</source>
+            <translation>Guardar en JSON las configuraciones observadas y las referencias a tramas</translation>
+        </message>
+        <message>
+            <source>Observed network configurations</source>
+            <translation>Configuraciones de red observadas</translation>
+        </message>
+        <message>
+            <source>Message</source>
+            <translation>Mensaje</translation>
+        </message>
+        <message>
+            <source>Advertiser</source>
+            <translation>Anunciante</translation>
+        </message>
+        <message>
+            <source>Capture interface</source>
+            <translation>Interfaz de captura</translation>
+        </message>
+        <message>
+            <source>VLAN stack</source>
+            <translation>Pila VLAN</translation>
+        </message>
+        <message>
+            <source>Observations</source>
+            <translation>Observaciones</translation>
+        </message>
+        <message>
+            <source>Latest frame</source>
+            <translation>Última trama</translation>
+        </message>
+        <message>
+            <source>Earlier variant</source>
+            <translation>Variante anterior</translation>
+        </message>
+        <message>
+            <source>Gateway and DNS evidence</source>
+            <translation>Evidencia de puertas de enlace y DNS</translation>
+        </message>
+        <message>
+            <source>Role</source>
+            <translation>Función</translation>
+        </message>
+        <message>
+            <source>Address</source>
+            <translation>Dirección</translation>
+        </message>
+        <message>
+            <source>Status</source>
+            <translation>Estado</translation>
+        </message>
+        <message>
+            <source>Lifetime (s)</source>
+            <translation>Vida útil (s)</translation>
+        </message>
+        <message>
+            <source>Offset</source>
+            <translation>Desplazamiento</translation>
+        </message>
+        <message>
+            <source>Open a capture to inspect advertised gateways and DNS servers.</source>
+            <translation>Abre una captura para inspeccionar las puertas de enlace y los servidores DNS anunciados.</translation>
+        </message>
+        <message>
+            <source>%1 announcements · %2 distinct configurations</source>
+            <translation>%1 anuncios · %2 configuraciones distintas</translation>
+        </message>
+        <message>
+            <source>%1 announcements were omitted at the report limit.</source>
+            <translation>Se omitieron %1 anuncios al alcanzar el límite del informe.</translation>
+        </message>
+        <message>
+            <source>Analysis stopped at the frame limit.</source>
+            <translation>El análisis se detuvo al alcanzar el límite de tramas.</translation>
+        </message>
+        <message>
+            <source>No supported DHCPv4 or IPv6 router announcements were observed.</source>
+            <translation>No se observaron anuncios DHCPv4 ni de routers IPv6 compatibles.</translation>
+        </message>
+        <message>
+            <source>DHCPv4 Offer</source>
+            <translation>Oferta DHCPv4</translation>
+        </message>
+        <message>
+            <source>DHCPv4 ACK</source>
+            <translation>ACK DHCPv4</translation>
+        </message>
+        <message>
+            <source>IPv6 Router Advertisement</source>
+            <translation>Anuncio de router IPv6</translation>
+        </message>
+        <message>
+            <source>Gateway</source>
+            <translation>Puerta de enlace</translation>
+        </message>
+        <message>
+            <source>DNS server</source>
+            <translation>Servidor DNS</translation>
+        </message>
+        <message>
+            <source>Withdrawn</source>
+            <translation>Retirado</translation>
+        </message>
+        <message>
+            <source>Advertised</source>
+            <translation>Anunciado</translation>
+        </message>
+        <message>
+            <source>Packet source %1 · Frame %2</source>
+            <translation>Origen del paquete %1 · Trama %2</translation>
+        </message>
+        <message>
+            <source>Relay %1</source>
+            <translation>Relé %1</translation>
+        </message>
+    </context>
+    <context>
         <name>PythonPanel</name>
         <message>
             <source>Python source</source>
@@ -1635,6 +1782,22 @@
         <message>
             <source>The working copy differs in this range. This evidence uses original bytes.</source>
             <translation>La copia de trabajo difiere en este rango. La evidencia utiliza los bytes originales.</translation>
+        </message>
+        <message>
+            <source>Provisioning Audit</source>
+            <translation>Auditoría de configuración de red</translation>
+        </message>
+        <message>
+            <source>Audit advertised gateways and DNS servers in the capture</source>
+            <translation>Auditar las puertas de enlace y los servidores DNS anunciados en la captura</translation>
+        </message>
+        <message>
+            <source>Reading gateway and DNS announcements…</source>
+            <translation>Leyendo anuncios de puertas de enlace y DNS…</translation>
+        </message>
+        <message>
+            <source>Export provisioning audit…</source>
+            <translation>Exportar auditoría de configuración de red…</translation>
         </message>
     </context>
     <context>

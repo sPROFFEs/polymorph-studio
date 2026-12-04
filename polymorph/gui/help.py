@@ -251,6 +251,13 @@ PROTOCOLS["vlan"] = (
 )
 
 GLOSSARY = {
+    "provisioning-audit": (
+        "Provisioning Audit",
+        "Use Analyze → Provisioning Audit to inspect DHCPv4 gateway and DNS options and IPv6 "
+        "Router Advertisements. Compare multiple lists from the same advertiser and capture "
+        "scope, and open packet bytes for the selected value. A zero IPv6 lifetime records "
+        "a withdrawal. Different clients or normal failover can produce distinct lists.",
+    ),
     "neighbor-audit": (
         "Neighbor Audit",
         "Open a capture and choose Analyze → Neighbor Audit to inspect observed Ethernet ARP "

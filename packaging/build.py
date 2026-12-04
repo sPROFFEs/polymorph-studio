@@ -128,6 +128,7 @@ def build() -> None:
         "docs/images/traffic-timeline.png",
         "docs/images/local-http-audit.png",
         "docs/images/neighbor-audit.png",
+        "docs/images/provisioning-audit.png",
         "packaging/THIRD_PARTY.md",
     ):
         destination = package / file
@@ -156,6 +157,8 @@ def build() -> None:
             raise RuntimeError("The archived Spanish translation is missing")
         if not (extracted / "licenses" / "h11-MIT.txt").is_file():
             raise RuntimeError("The archived h11 license is missing")
+        if not (extracted / "docs" / "images" / "provisioning-audit.png").is_file():
+            raise RuntimeError("The archived provisioning audit screenshot is missing")
         smoke(extracted / launcher_name)
     print(archive)
 

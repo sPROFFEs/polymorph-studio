@@ -16,6 +16,11 @@ from polymorph.core.neighbor_audit import (
     export_neighbor_audit,
     write_neighbor_audit,
 )
+from polymorph.core.provisioning_audit import (
+    audit_provisioning,
+    export_provisioning_audit,
+    write_provisioning_audit,
+)
 from polymorph.core.templates import from_fields
 
 
@@ -41,12 +46,23 @@ def main() -> int:
     neighbors = commands.add_parser("neighbors", help="Audit observed ARP and NDP address claims")
     neighbors.add_argument("capture", type=Path)
     neighbors.add_argument("-o", "--output", type=Path)
+    provisioning = commands.add_parser(
+        "provisioning", help="Audit DHCPv4 and IPv6 gateway and DNS announcements"
+    )
+    provisioning.add_argument("capture", type=Path)
+    provisioning.add_argument("-o", "--output", type=Path)
     commands.add_parser("doctor", help="Print a redacted diagnostic report")
     commands.add_parser(
         "legacy", help="Launch the classic offline console (requires the legacy extra)"
     )
     args = parser.parse_args()
     try:
+        if (
+            args.command in ("neighbors", "provisioning")
+            and args.output is not None
+            and args.output.resolve() == args.capture.resolve()
+        ):
+            raise ValueError("Choose a report path different from the original capture")
         if args.command == "doctor":
             print(json.dumps(diagnostics(), indent=2))
         elif args.command == "legacy":
@@ -67,13 +83,17 @@ def main() -> int:
                 raise ValueError(f"Frame {args.number} is not in the capture")
             print(from_fields(f"Packet {frame.number}", decode(frame).fields))
         elif args.command == "neighbors":
-            if args.output is not None and args.output.resolve() == args.capture.resolve():
-                raise ValueError("Choose a report path different from the original capture")
             report = audit_neighbors(read_capture(args.capture))
             if args.output is None:
                 write_neighbor_audit(sys.stdout, report)
             else:
                 export_neighbor_audit(args.output, report)
+        elif args.command == "provisioning":
+            provisioning_report = audit_provisioning(read_capture(args.capture))
+            if args.output is None:
+                write_provisioning_audit(sys.stdout, provisioning_report)
+            else:
+                export_provisioning_audit(args.output, provisioning_report)
         else:
             if args.limit < 1:
                 raise ValueError("Limit must be positive")

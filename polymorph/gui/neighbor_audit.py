@@ -1,10 +1,27 @@
 """Audit tables for observed address claims and their original packet evidence."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QCoreApplication, Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
-from polymorph.core.neighbor_audit import Binding, Finding, LinkScope, NeighborAudit
+from polymorph.core.link_scope import LinkScope
+from polymorph.core.neighbor_audit import Binding, Finding, NeighborAudit
 from polymorph.gui.report_table import ReportTable
+
+
+def scope_label(scope: LinkScope) -> str:
+    name = "".join(char for char in scope.interface[:100] if char.isprintable())
+    if scope.section is not None:
+        key = f"[{scope.section}:{scope.interface_id}]"
+        return f"{name} {key}" if name else key
+    return name or QCoreApplication.translate("NeighborAuditPanel", "Unspecified interface")
+
+
+def vlan_label(scope: LinkScope) -> str:
+    return (
+        " / ".join(map(str, scope.vlan))
+        if scope.vlan
+        else QCoreApplication.translate("NeighborAuditPanel", "Untagged")
+    )
 
 
 class NeighborAuditPanel(QWidget):
@@ -112,23 +129,13 @@ class NeighborAuditPanel(QWidget):
         self.summary.setText(summary)
         self.update_controls()
 
-    def scope_label(self, scope: LinkScope) -> str:
-        name = "".join(char for char in scope.interface[:100] if char.isprintable())
-        if scope.section is not None:
-            key = f"[{scope.section}:{scope.interface_id}]"
-            return f"{name} {key}" if name else key
-        return name or self.tr("Unspecified interface")
-
-    def vlan_label(self, scope: LinkScope) -> str:
-        return " / ".join(map(str, scope.vlan)) if scope.vlan else self.tr("Untagged")
-
     def render_binding(self, row: Binding):
         return (
             row.first.address,
             row.first.advertised_mac,
             row.first.protocol,
-            self.scope_label(row.scope),
-            self.vlan_label(row.scope),
+            scope_label(row.scope),
+            vlan_label(row.scope),
             row.count,
             row.first.number,
             row.last.number,
@@ -146,8 +153,8 @@ class NeighborAuditPanel(QWidget):
             row.current.address,
             row.current.advertised_mac,
             other,
-            self.scope_label(row.scope),
-            self.vlan_label(row.scope),
+            scope_label(row.scope),
+            vlan_label(row.scope),
             row.current.number,
             row.previous.number if row.previous else "—",
         )

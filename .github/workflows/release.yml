@@ -90,7 +90,9 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python - <<'PY'
+          import json
           import os
+          import struct
           import subprocess
           from pathlib import Path
           from venv import EnvBuilder
@@ -111,8 +113,13 @@ jobs:
               return subprocess.run(args, cwd=scratch, check=True, capture_output=capture, text=True)
 
           run(python, "-m", "pip", "install", "-c", constraints, wheel)
-          assert run(scripts / f"polymorph{extension}", "--version", capture=True).stdout.strip() == version
+          cli = scripts / f"polymorph{extension}"
+          assert run(cli, "--version", capture=True).stdout.strip() == version
           run(python, "-c", 'from importlib.util import find_spec; assert find_spec("PySide6") is None')
+          capture_path = scratch / "empty.pcap"
+          capture_path.write_bytes(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+          report = json.loads(run(cli, "provisioning", capture_path, capture=True).stdout)
+          assert report["version"] == 1 and report["configurations"] == []
           run(python, "-m", "pip", "install", "-c", constraints, f"{wheel}[gui]")
           run(python, "-m", "pip", "check")
           run(scripts / f"polymorph-studio{extension}", "--smoke-test")

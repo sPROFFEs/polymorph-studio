@@ -22,3 +22,16 @@ The desktop screenshot shows the selected finding and its highlighted bytes in a
 - A report can retain 10,000 findings and examine 100,000 input frames. The desktop reuses decoded packet summaries to load only Ethernet ARP and ICMPv6 candidates in the current snapshot. Re-run the audit to include frames captured subsequently.
 
 Use the [local HTTP audit](http-audit.md) when a client you control can connect to an explicit audit listener and you want to inspect and correlate its application exchanges.
+
+## Advertised gateways and DNS
+
+Open **Analyze → Provisioning Audit** to review DHCPv4 Offers and ACKs and IPv6 Router Advertisements from the same capture. Select a configuration to see its gateway and DNS values. **Open evidence frame** highlights the selected value in the latest observed frame. **Open earlier variant** opens the first different configuration seen for that advertiser and scope. The JSON report is also available with `polymorph provisioning capture.pcapng -o provisioning-audit.json`.
+
+The desktop screenshot shows a changed DHCP gateway and its highlighted bytes. [Provisioning Audit screenshot](images/provisioning-audit.png)
+
+- DHCPv4 separates the server identifier from the source IP of the packet and groups relayed messages by their relay address. It reads router and DNS options and uses default routes from the classless static routes option when present. Option overload and repeated audited DHCP options are outside this parser's scope. [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131.html) · [RFC 2132](https://www.rfc-editor.org/rfc/rfc2132.html) · [RFC 3442](https://www.rfc-editor.org/rfc/rfc3442.html)
+- IPv6 records the router lifetime and any Recursive DNS Server (RDNSS) options. A zero lifetime records a withdrawal. The gateway evidence highlights the lifetime field, and a DNS row highlights the advertised IPv6 address. Router Advertisements must have a link-local source, a hop limit of 255, valid option lengths and a valid ICMPv6 checksum. [RFC 4861](https://www.rfc-editor.org/rfc/rfc4861.html#section-6.1.2) · [RFC 8106](https://www.rfc-editor.org/rfc/rfc8106.html#section-5.1)
+
+The audit compares observed lists within the same capture interface, VLAN stack, message type, advertiser and relay. Normal provisioning policies can vary by client, and a valid announcement can come from either an approved or an unapproved device. Compare the observed values with your network's approved configuration. The report describes announcements rather than settings installed by a client.
+
+The scope is Ethernet PCAP and PCAPNG. The analyzer skips incomplete and malformed messages. A capture taken before transmit checksum offload can omit otherwise valid announcements from the report. The audit retains up to 10,000 configurations and 100,000 address references and examines up to 100,000 candidate frames. Positive lifetime refreshes consolidate into the same row, which retains the first and latest timestamps and the frame evidence.

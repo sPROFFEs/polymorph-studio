@@ -11,18 +11,11 @@ from polymorph.core.capture_metadata import CaptureMetadataBudget
 from polymorph.core.decode import decode
 from polymorph.core.files import atomic_path
 from polymorph.core.frames import Field, Frame, Span
+from polymorph.core.link_scope import LinkScope, ethernet_scope
 from polymorph.core.storage import MAX_FRAMES
 from polymorph.core.validation import validate
 
 MAX_FINDINGS = 10_000
-
-
-@dataclass(frozen=True, slots=True)
-class LinkScope:
-    interface: str
-    section: int | None
-    interface_id: int | None
-    vlan: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,22 +130,7 @@ def observe_neighbor(frame: Frame) -> tuple[LinkScope, Observation] | None:
     ethernet_source = next(
         child.value for child in layers["eth"].children if child.name == "eth.src"
     )
-    vlan = tuple(
-        int(child.value)
-        for layer in decoded.fields
-        if layer.name == "vlan"
-        for child in layer.children
-        if child.name == "vlan.id"
-    )
-    interface = frame.capture.interface
-    scope = LinkScope(
-        frame.interface,
-        interface.section.index
-        if interface is not None and interface.section is not None
-        else None,
-        interface.index if interface else None,
-        vlan,
-    )
+    scope = ethernet_scope(frame, decoded.fields)
     return scope, Observation(
         frame.number,
         frame.timestamp_ns,

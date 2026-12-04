@@ -42,6 +42,8 @@ Live audit records can include the client and service `AuditConnection` objects.
 
 `audit_neighbors(frames)` in `polymorph.core.neighbor_audit` consumes original frames in capture order. It returns explicit Ethernet ARP and IPv6 NDP address claims grouped by capture source and ordered VLAN stack, plus findings with physical evidence spans. `export_neighbor_audit(path, report)` writes version 1 JSON atomically. Each binding and finding uses a zero-based index into the shared `scopes` array. [Evidence scope](network-audit.md#evidence-scope)
 
+`audit_provisioning(frames)` in `polymorph.core.provisioning_audit` returns the gateway and DNS values in supported DHCPv4 Offer and ACK messages and IPv6 Router Advertisements. Each configuration retains first and latest observations and an earlier variant when present. An IPv6 lifetime of zero is a withdrawal. `export_provisioning_audit(path, report)` writes version 1 JSON with a shared `scopes` array and physical byte spans. [Protocol scope](network-audit.md#advertised-gateways-and-dns)
+
 ## Protocol definitions
 
 ProtocolTemplate.from_json(source) validates a version 1 document. Its apply(data) method resolves the field spans and values for a particular buffer. An expression may reference earlier uint fields and use signed constants, parentheses, addition, subtraction, multiplication, integer division and remainder. Fields accept uint, bytes, hex, text, ipv4, ipv6 and mac. The endian property is big or little. Numeric masks can use decimal or a hex string. Enum keys are decimal integers.
