@@ -8,7 +8,7 @@ import queue
 import subprocess
 from collections import Counter, OrderedDict
 from dataclasses import asdict, replace
-from itertools import groupby, islice
+from itertools import groupby, islice, zip_longest
 from pathlib import Path
 from threading import Thread
 
@@ -44,7 +44,11 @@ from PySide6.QtWidgets import (
 )
 
 from polymorph.backends.capture import export_capture, pcap_omits_metadata
-from polymorph.backends.http_audit import LocalHttpAudit, export_audit_report
+from polymorph.backends.http_audit import (
+    AuditTlsConfigurationError,
+    LocalHttpAudit,
+    export_audit_report,
+)
 from polymorph.backends.wireshark import (
     PassiveCapture,
     display_matches,
@@ -56,10 +60,10 @@ from polymorph.backends.wireshark import (
     validate_capture_filter,
 )
 from polymorph.core.analysis import inspect_payload, tcp_stream
-from polymorph.core.audit_correlation import correlate_audit_packets, verify_http_payload
+from polymorph.core.audit_correlation import correlate_audit_packets, verify_http_evidence
 from polymorph.core.decode import decode
 from polymorph.core.diagnostics import diagnostics
-from polymorph.core.editing import MAX_UDP_PAYLOAD, WorkingCopy, resize_udp_payload
+from polymorph.core.editing import MAX_UDP_PAYLOAD, WorkingCopy, resize_udp_payload, working_frame
 from polymorph.core.files import atomic_path
 from polymorph.core.frames import Field, Span
 from polymorph.core.functions import run_source
@@ -85,7 +89,7 @@ from polymorph.core.storage import (
     WorkspaceLimits,
 )
 from polymorph.core.templates import ProtocolTemplate, fields_in, from_fields
-from polymorph.core.validation import validate, with_data
+from polymorph.core.validation import validate
 from polymorph.gui.byte_interpreter import ByteInterpreter
 from polymorph.gui.capture_fields import capture_fields
 from polymorph.gui.conversations import ConversationPanel, endpoint_label
@@ -174,6 +178,7 @@ class Window(QMainWindow):
         self.current = None
         self.requested_frame = None
         self.selected_frame = None
+        self.original_frame = None
         self.active_field = None
         self.current_fields = ()
         self.last_flows = ()
@@ -324,6 +329,7 @@ class Window(QMainWindow):
     def configure_docks(self):
         self.docks = []
         self.tree = PacketTree()
+        self.tree.frame_referenced.connect(lambda number: self.inspect_frame_evidence(number, None))
         self.tree.field_selected.connect(self.field_changed)
         self.tree.help_requested.connect(self.show_help)
         self.bytes = BytesPanel()
@@ -477,6 +483,9 @@ class Window(QMainWindow):
             "edit", self.tr("&Redo Packet Edit"), self.redo, QKeySequence.StandardKey.Redo
         )
         self.restore_action = action("edit", self.tr("Restore Original Packet"), self.restore)
+        self.edit_udp_action = action(
+            "edit", self.tr("Resize UDP Payload…"), self.resize_working_udp
+        )
         self.find_action = action(
             "edit",
             self.tr("&Find Packets"),
@@ -672,6 +681,11 @@ class Window(QMainWindow):
             and selected
             and self.model.rows[self.current].summary.protocol == "UDP"
             and "udp-export" not in self.pending_jobs
+        )
+        self.edit_udp_action.setEnabled(
+            self.resize_udp_action.isEnabled()
+            and can_edit
+            and "udp-resize" not in self.pending_jobs
         )
         self.save_action.setEnabled(
             (count or self.changed_count != self.saved_count)
@@ -914,15 +928,11 @@ class Window(QMainWindow):
         if reference is None or not self.resize_udp_action.isEnabled():
             return
         data = self.working.data
-        payload = next((field.span for field in self.current_fields if field.name == "data"), None)
-        initial = payload.read(data).hex(" ") if payload else ""
-        replacement, accepted = QInputDialog.getMultiLineText(
-            self,
+        replacement = self.request_udp_replacement(
             self.tr("Derived UDP packet"),
             self.tr("Enter the full UDP payload in hexadecimal. The output is a new PCAPNG."),
-            initial,
         )
-        if not accepted:
+        if replacement is None:
             return
         filename, _ = QFileDialog.getSaveFileName(
             self, self.tr("Export Derived UDP Packet"), "derived-udp.pcapng", "PCAPNG (*.pcapng)"
@@ -935,19 +945,59 @@ class Window(QMainWindow):
         protected = (self.source_path, self.project_path)
 
         def write():
-            if any(path and destination.resolve() == path.resolve() for path in protected):
+            resolved = destination.resolve()
+            if any(path and resolved == path.resolve() for path in protected):
                 raise ValueError(
                     self.tr("Choose a path different from the source capture or session.")
                 )
-            if len(replacement) > MAX_UDP_PAYLOAD * 4:
-                raise ValueError(self.tr("The hexadecimal input exceeds the UDP payload limit."))
-            derived = resize_udp_payload(
-                with_data(reference.load(), data), bytes.fromhex(replacement)
-            )
+            derived = resize_udp_payload(working_frame(reference.load(), data), replacement)
             export_capture(destination, (derived,))
             return str(destination)
 
         self.work("udp-export", write, lambda name: self.statusBar().showMessage(name, 5000))
+
+    def request_udp_replacement(self, title, prompt):
+        data = self.working.data
+        payload = next((field.span for field in self.current_fields if field.name == "data"), None)
+        initial = data[payload.start : payload.end].hex(" ") if payload else ""
+        replacement, accepted = QInputDialog.getMultiLineText(self, title, prompt, initial)
+        if accepted:
+            if len(replacement) > MAX_UDP_PAYLOAD * 4:
+                self.report_error(self.tr("The hexadecimal input exceeds the UDP payload limit."))
+                return None
+            try:
+                return bytes.fromhex(replacement)
+            except ValueError:
+                self.report_error(self.tr("Enter pairs of hexadecimal digits."))
+        return None
+
+    def resize_working_udp(self):
+        original = self.original_frame
+        if original is None or not self.edit_udp_action.isEnabled():
+            return
+        data = self.working.data
+        replacement = self.request_udp_replacement(
+            self.tr("Resize UDP Payload"),
+            self.tr("Enter the complete new UDP payload as hexadecimal bytes."),
+        )
+        if replacement is None:
+            return
+
+        def apply(derived):
+            if self.original_frame is not original or self.working.data is not data:
+                self.statusBar().showMessage(
+                    self.tr("The selected packet changed before the UDP edit finished."), 5000
+                )
+                return
+            if data != derived.data:
+                self.working.replace_packet(derived.data, "Resize UDP payload")
+                self.edited(structure=True)
+
+        self.work(
+            "udp-resize",
+            lambda: resize_udp_payload(working_frame(original, data), replacement),
+            apply,
+        )
 
     def export(self, working):
         pcapng_filter, pcap_filter = self.tr("PCAPNG (*.pcapng)"), self.tr("PCAP (*.pcap)")
@@ -1406,6 +1456,7 @@ class Window(QMainWindow):
             self.evidence_navigation = None
         self.requested_frame = reference
         self.selected_frame = None
+        self.original_frame = None
         self.active_field = None
         self.current_fields = ()
         self.working = WorkingCopy(b"")
@@ -1420,17 +1471,20 @@ class Window(QMainWindow):
         reference = self.requested_frame
         if (
             reference is None
+            or self.current is None
             or self.selected_frame is reference
             or "selection" in self.pending_jobs
         ):
             return
+        entry = self.model.rows[self.current].entry
 
         def read():
             try:
                 frame = reference.load()
             except OSError as error:
                 return None, str(error)
-            return frame, decode(frame).fields
+            display = working_frame(frame, entry.working) if entry.working is not None else frame
+            return frame, decode(display).fields
 
         def show(result):
             if self.requested_frame is not reference or self.current is None:
@@ -1441,6 +1495,7 @@ class Window(QMainWindow):
                 self.report_error(fields)
                 return
             self.selected_frame = reference
+            self.original_frame = frame
             entry = self.model.rows[self.current].entry
             self.working = self.copies.get(frame.number) or WorkingCopy(frame.data, entry.working)
             self.current_fields = (capture_fields(frame, entry.comment), *fields)
@@ -1464,7 +1519,17 @@ class Window(QMainWindow):
         finally:
             self.syncing = False
 
-    def edited(self):
+    def refresh_working_layout(self, entry):
+        self.active_field = None
+        self.protocol_request_id += 1
+        frame = working_frame(self.original_frame, self.working.data)
+        self.current_fields = (capture_fields(entry.frame, entry.comment), *decode(frame).fields)
+        self.bytes.reset(self.working)
+        self.tree.set_fields(self.current_fields, self.working)
+        self.field_editor.set_field(None, self.working)
+        self.payload.set_views({})
+
+    def edited(self, structure=False):
         if self.current is None or self.selected_frame is None or self.capture is not None:
             return
         row = self.model.rows[self.current]
@@ -1474,11 +1539,9 @@ class Window(QMainWindow):
         try:
             self.workspace_limits.check(len(self.model.rows), self.original_size, new_size)
         except WorkspaceLimitError as error:
-            self.working = WorkingCopy(entry.frame.data, entry.working)
+            self.working = WorkingCopy(self.working.original, entry.working)
             self.copies.pop(entry.frame.number, None)
-            self.bytes.reset(self.working)
-            self.tree.set_fields(self.current_fields, self.working)
-            self.field_editor.set_field(None, self.working)
+            self.refresh_working_layout(entry)
             self.report_error(str(error))
             return
         self.working_size = new_size
@@ -1487,29 +1550,39 @@ class Window(QMainWindow):
         if len(self.copies) > 16:
             self.copies.popitem(last=False)
         patches = tuple(
-            f"{patch.label} @ 0x{patch.span.start:X} ({patch.span.size} bytes)"
+            f"{patch.label} @ 0x{patch.span.start:X} "
+            + (
+                f"({len(patch.before)} → {len(patch.after)} bytes)"
+                if len(patch.before) != len(patch.after)
+                else f"({patch.span.size} bytes)"
+            )
             for patch in self.working.undo_stack
         )
         row.entry = replace(entry, working=updated, history=patches or entry.history)
-        self.bytes.model.changed()
-        self.bytes.update_selection()
-        self.tree.refresh_values()
-        self.field_editor.set_field(self.active_field, self.working)
+        if structure:
+            self.refresh_working_layout(row.entry)
+        else:
+            self.bytes.model.changed()
+            self.bytes.update_selection()
+            self.tree.refresh_values()
+            self.field_editor.set_field(self.active_field, self.working)
         self.mark_dirty()
 
     def undo(self):
         if self.packets.hasFocus() or self.bytes.table.hasFocus() or self.tree.hasFocus():
-            self.working.undo()
-            self.edited()
+            patch = self.working.undo()
+            if patch is not None:
+                self.edited(structure=patch.structure)
 
     def redo(self):
         if self.packets.hasFocus() or self.bytes.table.hasFocus() or self.tree.hasFocus():
-            self.working.redo()
-            self.edited()
+            patch = self.working.redo()
+            if patch is not None:
+                self.edited(structure=patch.structure)
 
     def restore(self):
-        self.working.restore(Span(0, len(self.working.original)))
-        self.edited()
+        self.working.replace_packet(self.working.original, "Restore original")
+        self.edited(structure=True)
 
     def reveal(self, key):
         dock = self.panels[key]
@@ -1517,16 +1590,16 @@ class Window(QMainWindow):
         dock.raise_()
 
     def full_details(self):
-        if self.current is None:
+        if self.original_frame is None:
             return
-        entry = self.model.rows[self.current].entry
+        original, data = self.original_frame, self.working.data
 
         def show(nodes):
-            if self.current is None or self.model.rows[self.current].entry.frame is not entry.frame:
+            if self.original_frame is not original or self.working.data is not data:
                 return
             self.add_dissected_fields("tshark", "TShark", nodes)
 
-        self.work("tshark", lambda: dissect(entry.frame.load()), show)
+        self.work("tshark", lambda: dissect(working_frame(original, data)), show)
 
     def add_dissected_fields(self, name, label, nodes):
         self.current_fields = tuple(field for field in self.current_fields if field.name != name)
@@ -1559,7 +1632,7 @@ class Window(QMainWindow):
         data = self.working.data
 
         def read():
-            span = decode(with_data(reference.load(), data)).payload
+            span = decode(working_frame(reference.load(), data)).payload
             return inspect_payload(span.read(data)) if span is not None else {}
 
         def show(views):
@@ -1825,7 +1898,7 @@ class Window(QMainWindow):
                 self.tr("Clear the packet filter to inspect this evidence frame."), 5000
             )
             return
-        self.evidence_navigation = (item.entry.frame, span)
+        self.evidence_navigation = (item.entry.frame, span) if span is not None else None
         self.packets.setCurrentIndex(index)
         self.packets.scrollTo(index)
         self.highlight_frame_evidence()
@@ -1839,15 +1912,36 @@ class Window(QMainWindow):
         self.evidence_navigation = None
         self.hex_dock.show()
         self.hex_dock.raise_()
-        self.byte_changed(span.start)
-        self.bytes.show_span(span)
-        if span.read(self.working.data) != span.read(self.working.original):
-            self.statusBar().showMessage(
+        if span.end > len(self.working.original):
+            return
+        original = span.read(self.working.original)
+        if self.working.data[span.start : span.end] == original:
+            self.byte_changed(span.start)
+            self.bytes.show_span(span)
+            return
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle(
+            self.tr("Original bytes · Frame %1").replace("%1", str(reference.number))
+        )
+        dialog.resize(780, 440)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(
+            QLabel(
                 self.tr(
                     "The working copy differs in this range. This evidence uses original bytes."
-                ),
-                5000,
+                )
             )
+        )
+        original_bytes = BytesPanel()
+        original_bytes.set_editable(False)
+        original_bytes.reset(WorkingCopy(self.working.original))
+        layout.addWidget(original_bytes)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.show()
+        original_bytes.show_span(span)
 
     def compare(self):
         if self.current is None:
@@ -1857,7 +1951,9 @@ class Window(QMainWindow):
 
         def changes():
             ranges = []
-            positions = (index for index, (old, new) in enumerate(zip(before, after)) if old != new)
+            positions = (
+                index for index, (old, new) in enumerate(zip_longest(before, after)) if old != new
+            )
             for _, group in groupby(enumerate(positions), key=lambda pair: pair[1] - pair[0]):
                 _, start = next(group)
                 end = start + 1
@@ -1890,7 +1986,7 @@ class Window(QMainWindow):
         data = self.working.data
 
         def check():
-            return validate(with_data(reference.load(), data), fix)
+            return validate(working_frame(reference.load(), data), fix)
 
         def show(result):
             if self.selected_frame is not reference or self.working.data is not data:
@@ -2339,6 +2435,8 @@ class Window(QMainWindow):
                 if error.errno in (errno.EACCES, errno.EPERM, 10013):
                     return "denied"
                 return "unavailable"
+            except AuditTlsConfigurationError as error:
+                return f"tls-{error.role}"
             except ValueError:
                 return "overlap"
             except Exception as error:
@@ -2355,6 +2453,10 @@ class Window(QMainWindow):
                 "unavailable": self.tr("Could not run the loopback HTTP listener."),
                 "overlap": self.tr(
                     "The listener would overlap the service port. Choose another port."
+                ),
+                "tls-service": self.tr("Could not load the service CA. Check the PEM file."),
+                "tls-listener": self.tr(
+                    "Could not load the listener certificate and unencrypted PEM key."
                 ),
             }
             self.http_audit.finish(errors.get(result, ""))
@@ -2405,8 +2507,12 @@ class Window(QMainWindow):
                     if wire is None:
                         continue
                     available += 1
-                    parts = verify_http_payload(
-                        (reference.load() for reference in references), source, destination, wire
+                    parts = verify_http_evidence(
+                        (reference.load() for reference in references),
+                        source,
+                        destination,
+                        wire,
+                        response=response,
                     )
                     verified += bool(parts)
                     evidence.extend(
@@ -2459,7 +2565,7 @@ class Window(QMainWindow):
 
     def show_help(self, topic=""):
         if not hasattr(self, "help_center"):
-            self.help_center = HelpCenter(self)
+            self.help_center = HelpCenter(self, self.settings.value("appearance/language", "en"))
         self.help_center.topic(topic)
         self.help_center.show()
         self.help_center.raise_()

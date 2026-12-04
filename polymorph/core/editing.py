@@ -5,7 +5,7 @@ from ipaddress import IPv4Address, IPv6Address
 
 from polymorph.core.capture_metadata import CaptureMetadata
 from polymorph.core.decode import decode
-from polymorph.core.frames import ByteOrder, Frame, Span
+from polymorph.core.frames import MAX_FRAME, ByteOrder, Frame, Span
 from polymorph.core.validation import validate, with_data
 
 MAX_UDP_PAYLOAD = 65527
@@ -58,19 +58,7 @@ def resize_udp_payload(frame: Frame, replacement: bytes) -> Frame:
     data.extend(replacement)
     if frame.link_type == 1 and len(data) < 60:
         data.extend(bytes(60 - len(data)))
-    comments = (
-        (f"Derived from frame {frame.number} with a replaced UDP payload.",)
-        if frame.timestamp_ns is not None
-        else ()
-    )
-    derived = Frame(
-        frame.number,
-        frame.timestamp_ns,
-        frame.link_type,
-        len(data),
-        bytes(data),
-        capture=CaptureMetadata(comments=comments),
-    )
+    derived = derived_frame(frame, bytes(data))
     fixed, _ = validate(derived, fix=True)
     derived = with_data(derived, fixed)
     checks = {item.name: item.valid for item in validate(derived)[1]}
@@ -81,6 +69,27 @@ def resize_udp_payload(frame: Frame, replacement: bytes) -> Frame:
     ):
         raise ValueError("The derived frame did not pass IP and UDP validation")
     return derived
+
+
+def derived_frame(frame: Frame, data: bytes) -> Frame:
+    comments = (
+        (f"Derived from frame {frame.number} with modified bytes.",)
+        if frame.timestamp_ns is not None
+        else ()
+    )
+    return Frame(
+        frame.number,
+        frame.timestamp_ns,
+        frame.link_type,
+        len(data),
+        data,
+        capture=CaptureMetadata(comments=comments),
+    )
+
+
+def working_frame(frame: Frame, data: bytes) -> Frame:
+    """Keep capture context for fixed-size edits and supply explicit lengths for resized bytes."""
+    return with_data(frame, data) if len(frame.data) == len(data) else derived_frame(frame, data)
 
 
 def field_value(raw: bytes, kind: str, order: ByteOrder = "big", mask: int | None = None) -> str:
@@ -144,14 +153,15 @@ class Patch:
     before: bytes
     after: bytes
     label: str
+    structure: bool = False
 
 
 class WorkingCopy:
     def __init__(self, original: bytes, current: bytes | None = None) -> None:
         self.original = original
         self.data = original if current is None else current
-        if len(self.data) != len(original):
-            raise ValueError("Working copy length differs from the original")
+        if len(self.data) > MAX_FRAME or (not self.data and original):
+            raise ValueError("Invalid working copy length")
         self.undo_stack: list[Patch] = []
         self.redo_stack: list[Patch] = []
 
@@ -159,15 +169,24 @@ class WorkingCopy:
         before = span.read(self.data)
         if len(value) != span.size:
             raise ValueError("Edits must preserve captured length")
-        if value == before:
+        self._commit(Patch(span, before, value, label))
+
+    def replace_packet(self, value: bytes, label: str) -> None:
+        if len(value) > MAX_FRAME or (not value and self.original):
+            raise ValueError("Invalid working copy length")
+        self._commit(Patch(Span(0, len(self.data)), self.data, value, label, structure=True))
+
+    def _commit(self, patch: Patch) -> None:
+        if patch.before == patch.after:
             return
-        self.undo_stack.append(Patch(span, before, value, label))
+        self.undo_stack.append(patch)
         del self.undo_stack[:-64]
-        total = sum(len(patch.after) for patch in self.undo_stack)
-        while total > 2 * 1024 * 1024:
-            total -= len(self.undo_stack.pop(0).after)
+        total = sum(len(item.before) + len(item.after) for item in self.undo_stack)
+        while total > 4 * MAX_FRAME:
+            removed = self.undo_stack.pop(0)
+            total -= len(removed.before) + len(removed.after)
         self.redo_stack.clear()
-        self._write(span, value)
+        self._write(patch.span, patch.after)
 
     def restore(self, span: Span, mask: int | None = None, order: ByteOrder = "big") -> None:
         original = span.read(self.original)
@@ -176,17 +195,21 @@ class WorkingCopy:
             original = encode_value(value, span.read(self.data), "uint", order, mask)
         self.replace(span, original, "Restore original")
 
-    def undo(self) -> None:
+    def undo(self) -> Patch | None:
         if self.undo_stack:
             patch = self.undo_stack.pop()
-            self._write(patch.span, patch.before)
+            self._write(Span(patch.span.start, len(patch.after)), patch.before)
             self.redo_stack.append(patch)
+            return patch
+        return None
 
-    def redo(self) -> None:
+    def redo(self) -> Patch | None:
         if self.redo_stack:
             patch = self.redo_stack.pop()
             self._write(patch.span, patch.after)
             self.undo_stack.append(patch)
+            return patch
+        return None
 
     def _write(self, span: Span, value: bytes) -> None:
         self.data = self.data[: span.start] + value + self.data[span.end :]

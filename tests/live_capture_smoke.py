@@ -15,7 +15,7 @@ from polymorph.core.analysis import FlowKey, flow_key
 from polymorph.core.audit_correlation import (
     AuditConnection,
     correlate_audit_packets,
-    verify_http_payload,
+    verify_http_evidence,
 )
 from polymorph.core.decode import decode
 from polymorph.core.frames import Frame
@@ -76,9 +76,12 @@ def check_udp(devices: tuple[str, ...]) -> None:
 
 def correlate_http_audit(interface: str) -> None:
     class LocalService(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(204)
+        def do_POST(self):
+            payload = self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
+            self.wfile.write(payload)
 
         def log_message(self, *_):
             pass
@@ -113,12 +116,15 @@ def correlate_http_audit(interface: str) -> None:
                     capture_task.result()
                 client = HTTPConnection(LOOPBACK, port, timeout=2)
                 try:
+                    payload = b"polymorph-audit-fixture"
                     client.request(
-                        "GET", "/health", headers={"X-Polymorph-Audit-Token": audit.token}
+                        "POST",
+                        "/check",
+                        body=payload,
+                        headers={"X-Polymorph-Audit-Token": audit.token},
                     )
                     response = client.getresponse()
-                    assert response.status == 204
-                    response.read()
+                    assert response.status == 200 and response.read() == payload
                 finally:
                     client.close()
                 time.sleep(0.15)
@@ -162,11 +168,14 @@ def verify_leg(
 ) -> bool:
     found = correlate_audit_packets(packets, (leg,))
     frames = [originals[number] for number, _, _ in packets if number in found]
-    return bool(
-        leg.request
-        and leg.response
-        and verify_http_payload(frames, leg.source, leg.destination, leg.request)
-        and verify_http_payload(frames, leg.destination, leg.source, leg.response)
+    if not leg.request or not leg.response:
+        return False
+    request = verify_http_evidence(frames, leg.source, leg.destination, leg.request, response=False)
+    response = verify_http_evidence(
+        frames, leg.destination, leg.source, leg.response, response=True
+    )
+    return all(
+        {"start", "header", "body"} <= {row.part for row in rows} for rows in (request, response)
     )
 
 

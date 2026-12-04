@@ -1,6 +1,7 @@
 """Offline protocol reference and context-sensitive help."""
 
 import html
+from unicodedata import combining, normalize
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -12,6 +13,8 @@ from PySide6.QtWidgets import (
     QTextBrowser,
     QVBoxLayout,
 )
+
+from polymorph.gui import help_es
 
 RFC = "https://www.rfc-editor.org/rfc/rfc"
 # Layer, summary, ordered wire layout (bytes where fixed), ports, example, guidance, source.
@@ -274,7 +277,7 @@ GLOSSARY = {
         "The redacted report omits URLs, header values, tokens and bodies. Stop immediately closes "
         "the listener and cancels in-flight exchanges. With a loopback capture open, select an "
         "exchange and use Find TCP packets to filter candidate frames by connection and time. "
-        "Open Capture evidence to navigate verified cleartext bytes. Service TLS verifies a "
+        "Open Capture evidence to navigate verified headers and body bytes. Service TLS verifies a "
         "certificate valid for localhost. The client continues to use the HTTP loopback URL.",
     ),
     "encapsulation": (
@@ -409,12 +412,29 @@ FIELD_HELP = {
 }
 
 
+def searchable(text: str) -> str:
+    return "".join(
+        character for character in normalize("NFD", text.casefold()) if not combining(character)
+    )
+
+
 class HelpCenter(QDialog):
-    def __init__(self, parent):
+    def __init__(self, parent, language="en"):
         super().__init__(parent)
         self.setWindowTitle(self.tr("Polymorph Help Center"))
         self.resize(880, 610)
         self.current_field = ""
+        if language == "es":
+            self.protocols = {
+                key: (entry[0], help_es.LAYERS[entry[1]], *help_es.PROTOCOLS[key], entry[-1])
+                for key, entry in PROTOCOLS.items()
+            }
+            self.glossary = help_es.GLOSSARY
+            self.field_help = help_es.FIELD_HELP
+        else:
+            self.protocols = PROTOCOLS
+            self.glossary = GLOSSARY
+            self.field_help = FIELD_HELP
         self.search = QLineEdit()
         self.search.setPlaceholderText(self.tr("Search protocols and terms"))
         self.search.setClearButtonEnabled(True)
@@ -434,14 +454,15 @@ class HelpCenter(QDialog):
 
     def populate(self, text):
         self.listing.clear()
-        for category, entries in (
-            (self.tr("Protocols"), PROTOCOLS),
-            (self.tr("Glossary"), GLOSSARY),
+        query = searchable(text.strip())
+        for category, entries, english in (
+            (self.tr("Protocols"), self.protocols, PROTOCOLS),
+            (self.tr("Glossary"), self.glossary, GLOSSARY),
         ):
             hits = [
                 (key, item)
                 for key, item in entries.items()
-                if text.casefold() in " ".join(item).casefold()
+                if query in searchable(" ".join((key, *item, english[key][0])))
             ]
             if hits:
                 heading = QListWidgetItem(category)
@@ -471,13 +492,13 @@ class HelpCenter(QDialog):
             self.browser.clear()
             return
         key = current.data(Qt.ItemDataRole.UserRole)
-        if key in PROTOCOLS:
+        if key in self.protocols:
             title, layer, summary, diagram, fields, ports, example, security, source = map(
-                html.escape, PROTOCOLS[key]
+                html.escape, self.protocols[key]
             )
             selected_help = ""
-            if self.current_field.startswith(key + ".") and self.current_field in FIELD_HELP:
-                size, notes = map(html.escape, FIELD_HELP[self.current_field])
+            if self.current_field.startswith(key + ".") and self.current_field in self.field_help:
+                size, notes = map(html.escape, self.field_help[self.current_field])
                 selected_help = f"<h3>{html.escape(self.current_field)}</h3><p>{size} {notes}</p>"
             self.browser.setHtml(
                 f"<h2>{title}</h2><p>{layer}</p><p>{summary}</p>{selected_help}"
@@ -487,6 +508,6 @@ class HelpCenter(QDialog):
                 f"<h3>{self.tr('Security considerations')}</h3><p>{security}</p>"
                 f'<p><a href="{source}">{self.tr("Official specification")}</a></p>'
             )
-        elif key in GLOSSARY:
-            title, article = map(html.escape, GLOSSARY[key])
+        elif key in self.glossary:
+            title, article = map(html.escape, self.glossary[key])
             self.browser.setHtml(f"<h2>{title}</h2><p>{article}</p>")

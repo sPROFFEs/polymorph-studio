@@ -10,6 +10,7 @@ from polymorph.core.capture_metadata import CaptureMetadata
 from polymorph.core.decode import decode
 from polymorph.core.editing import resize_udp_payload
 from polymorph.core.frames import Frame
+from polymorph.core.sessions import load_session
 from polymorph.core.validation import validate
 
 
@@ -107,5 +108,77 @@ def test_derived_udp_cli_and_desktop_export_a_separate_pcapng(tmp_path, monkeypa
         assert decode(exported).payload.read(exported.data) == b"\x01\x02\x03"
         assert window.working.original == original.data
         assert next(read_capture(source)).data == original.data
+    finally:
+        assert window.close()
+
+
+def test_desktop_resizes_working_udp_with_undo_session_and_original_evidence(tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog
+    from test_gui import drain
+
+    from polymorph.gui.inspectors import BytesPanel
+    from polymorph.gui.window import Window
+
+    original = original_frame()
+    payload = decode(original).payload
+    source, project = tmp_path / "source.pcapng", tmp_path / "project.polymorph"
+    export_capture(source, (original,))
+    app = QApplication.instance() or QApplication([])
+    window = Window(QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
+    window.show()
+    try:
+        assert window.open_path(source)
+        drain(app, lambda: window.edit_udp_action.isEnabled())
+        new_payload = bytes(range(96))
+        monkeypatch.setattr(QInputDialog, "getMultiLineText", lambda *_: (new_payload.hex(), True))
+        window.edit_udp_action.trigger()
+        drain(app, lambda: "udp-resize" not in window.pending_jobs)
+        longer = window.working.data
+        assert longer[payload.start :] == new_payload
+        assert window.working_size == len(longer)
+        assert window.bytes.model.rowCount() == (len(longer) + 15) // 16
+        assert (
+            next(field for field in window.current_fields if field.name == "data").span.size == 96
+        )
+
+        window.packets.setFocus()
+        window.undo()
+        assert window.working.data == original.data
+        assert window.working_size == 0
+        window.redo()
+        assert window.working.data == longer
+        window.write_session(project, False)
+        drain(app, lambda: "save" not in window.pending_jobs)
+        (saved,) = load_session(project).entries
+        assert saved.frame.data == original.data and saved.working == longer
+
+        assert window.open_path(project, True)
+        drain(app, lambda: window.edit_udp_action.isEnabled())
+        assert window.working.original == original.data and window.working.data == longer
+        target = tmp_path / "working.pcapng"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(target), "PCAPNG"))
+        window.export_working()
+        drain(app, lambda: "export" not in window.pending_jobs)
+        (exported,) = read_capture(target)
+        assert exported.wire_length == len(longer) and exported.data == longer
+
+        monkeypatch.setattr(QInputDialog, "getMultiLineText", lambda *_: ("", True))
+        window.edit_udp_action.trigger()
+        drain(app, lambda: "udp-resize" not in window.pending_jobs)
+        assert len(window.working.data) == payload.start
+        window.inspect_frame_evidence(original.number, payload)
+        dialog = next(
+            widget
+            for widget in window.findChildren(QDialog)
+            if widget.windowTitle().startswith("Original bytes") and widget.isVisible()
+        )
+        original_bytes = dialog.findChild(BytesPanel)
+        assert not original_bytes.editable
+        assert original_bytes.selected_span().read(original_bytes.model.working.data) == b"sample"
+        dialog.close()
+        window.restore()
+        assert window.working.data == original.data
+        window.saved_count = window.changed_count
     finally:
         assert window.close()

@@ -4,7 +4,7 @@ import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Queue
@@ -16,6 +16,8 @@ from polymorph.backends.http_audit import (
     LOOPBACK,
     MAX_BODY,
     AuditConfig,
+    AuditTlsConfigurationError,
+    ListenerTls,
     LocalHttpAudit,
     export_audit_report,
 )
@@ -276,6 +278,53 @@ def test_audit_verifies_local_service_tls(certificate, provide_ca, accepted):
                 assert record.service_connection is None
 
 
+def test_audit_https_listener_authenticates_and_stops_pending_handshakes(local_service):
+    port, requests, _ = local_service
+    fixtures = Path(__file__).with_name("fixtures") / "audit-tls"
+    tls = ListenerTls(fixtures / "localhost.pem", fixtures / "local-key.pem")
+    trust = ssl.create_default_context(cafile=fixtures / "ca.pem")
+    with audit_session(AuditConfig(port, listener_tls=tls)) as proxy:
+        audit_port = proxy.state().port
+        assert proxy.client_url(audit_port) == f"https://localhost:{audit_port}"
+        client = HTTPSConnection("localhost", audit_port, timeout=3, context=trust)
+        try:
+            client.request("GET", "/")
+            assert client.getresponse().status == 403
+        finally:
+            client.close()
+        client = HTTPSConnection("localhost", audit_port, timeout=3, context=trust)
+        try:
+            client.request("GET", "/check", headers={"X-Polymorph-Audit-Token": proxy.token})
+            response = client.getresponse()
+            assert response.status == 200 and response.read() == b"response-preview-"
+        finally:
+            client.close()
+        assert requests.get(timeout=1)[1] == "/check"
+        rejected, accepted = audit_rows(proxy, 2)
+        assert rejected.listener_tls and accepted.report()["listener_tls"] is True
+        assert accepted.client_connection is not None
+        assert (
+            accepted.client_connection.request is None
+            and accepted.client_connection.response is None
+        )
+        assert accepted.service_connection is not None and accepted.service_connection.request
+
+        with socket.create_connection((LOOPBACK, audit_port), timeout=3) as incomplete_tls:
+            incomplete_tls.sendall(b"\x16")
+            proxy.stop()
+            try:
+                assert incomplete_tls.recv(4096) == b""
+            except (ConnectionAbortedError, ConnectionResetError):
+                pass
+
+    unavailable = LocalHttpAudit(
+        AuditConfig(port, listener_tls=ListenerTls(tls.certificate, fixtures / "missing-key.pem"))
+    )
+    with pytest.raises(AuditTlsConfigurationError, match="listener"):
+        unavailable.run()
+    assert unavailable.state().port is None
+
+
 def test_desktop_controls_local_audit_and_exports_redacted_report(
     local_service, tmp_path, monkeypatch
 ):
@@ -350,11 +399,12 @@ def test_desktop_controls_local_audit_and_exports_redacted_report(
             2,
             3,
         ]
-        assert panel.evidence.records.rowCount() == 1
+        assert panel.evidence.records.rowCount() == 6
         assert panel.evidence_message.text().startswith("1 of 4")
+        panel.evidence.select_record(5)
         panel.evidence_button.click()
         drain(app, lambda: window.bytes.selected_span() is not None)
-        assert window.bytes.selected_span().read(window.working.original) == wire_request
+        assert window.bytes.selected_span().read(window.working.original) == b"private-payload"
         panel.legs.setCurrentIndex(2)
         panel.find_packets.click()
         drain(app, lambda: "audit-correlation" not in window.pending_jobs)

@@ -45,6 +45,7 @@ def compact_table(table: QTableView, row_height: int = 23) -> None:
 
 class PacketTree(QTreeView):
     field_selected = Signal(object)
+    frame_referenced = Signal(object)
     help_requested = Signal(str)
 
     def __init__(self) -> None:
@@ -58,6 +59,7 @@ class PacketTree(QTreeView):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.context_menu)
         self.selectionModel().currentChanged.connect(self.current_changed)
+        self.activated.connect(self.open_frame_reference)
         self.byte_indexes = []
         self.field_indexes = []
         self.working = WorkingCopy(b"")
@@ -102,7 +104,7 @@ class PacketTree(QTreeView):
             parent.appendRow([item, value, offset, size])
             if span is not None:
                 self.field_indexes.append((item.index(), field, value))
-            if span and span.size:
+            if span and span.size and span.end <= len(self.working.data):
                 self.byte_indexes.append((span, depth, item.index(), field, value))
             self.add_fields(field.children, item, depth + 1)
 
@@ -110,7 +112,7 @@ class PacketTree(QTreeView):
         span = field.span
         if span is None:
             return
-        original = span.read(self.working.original)
+        original = self.working.original[span.start : span.end]
         raw = span.read(self.working.data)
         bits = field.mask.bit_count() if field.mask else span.size * 8
         mask = f" · Mask 0x{field.mask:X}" if field.mask else ""
@@ -148,6 +150,11 @@ class PacketTree(QTreeView):
         self.setCurrentIndex(index)
         self.scrollTo(index)
 
+    def open_frame_reference(self, index):
+        field = index.siblingAtColumn(0).data(ROLE)
+        if isinstance(field, Field) and field.related_frame is not None:
+            self.frame_referenced.emit(field.related_frame)
+
     def select_byte(self, offset: int) -> None:
         matches = [
             (span.size, -depth, index)
@@ -176,7 +183,12 @@ class PacketTree(QTreeView):
         if not isinstance(field, Field):
             return
         menu = QMenu(self)
-        if field.span:
+        if field.related_frame is not None:
+            menu.addAction(
+                self.tr("Go to referenced frame"), lambda: self.open_frame_reference(index)
+            )
+            menu.addSeparator()
+        if field.span and field.span.end <= len(self.working.data):
             raw = field.span.read(self.working.data)
             if len(raw) > 65536:
                 raw = raw[:65536]
@@ -349,6 +361,8 @@ class BytesPanel(QWidget):
     def show_span(self, span: Span) -> None:
         if not span.size:
             return
+        if span.end > len(self.model.working.data):
+            return
         selection = QItemSelection()
         first_row, first_column = divmod(span.start, 16)
         last_row, last_column = divmod(span.end - 1, 16)
@@ -487,6 +501,7 @@ class FieldEditor(QWidget):
             and field.span is not None
             and not field.children
             and 0 < field.span.size <= 4096
+            and field.span.end <= len(working.data)
         )
         for widget in (self.input, self.apply_button, self.restore_button):
             widget.setEnabled(self.editable and enabled)
@@ -509,9 +524,11 @@ class FieldEditor(QWidget):
             except ValueError:
                 return raw.hex(" ")
 
-        original = display(working.original)
+        original = display(working.original) if field.span.end <= len(working.original) else "—"
         current = display(working.data)
         self.original.setText(self.tr("Original: %1").replace("%1", original[:128]))
+        if field.span.end > len(working.original):
+            self.restore_button.setEnabled(False)
         self.value.setText(current)
         if kind == "uint":
             integer = int(current)
@@ -564,6 +581,11 @@ class FieldEditor(QWidget):
             self.note.setText(str(error))
 
     def restore(self) -> None:
-        if self.editable and self.field and self.field.span:
+        if (
+            self.editable
+            and self.field
+            and self.field.span
+            and self.field.span.end <= len(self.working.original)
+        ):
             self.working.restore(self.field.span, self.field.mask, self.field.order)
             self.edited.emit()

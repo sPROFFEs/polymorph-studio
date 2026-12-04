@@ -7,6 +7,7 @@ from polymorph.core.audit_correlation import (
     AuditConnection,
     WireDigest,
     correlate_audit_packets,
+    verify_http_evidence,
     verify_http_payload,
 )
 from polymorph.core.frames import Frame, Span
@@ -59,3 +60,48 @@ def test_http_byte_evidence_requires_a_complete_unambiguous_direction():
     )
     assert not verify_http_payload((first, frame(5, 8, sample[8:])), source, destination, expected)
     assert not verify_http_payload((first, last), destination, source, expected)
+
+
+def test_http_regions_map_informational_headers_and_chunk_data_across_frames():
+    source, destination = ("127.0.0.1", 8080), ("127.0.0.1", 45000)
+    sample = (
+        b"HTTP/1.1 103 Early Hints\r\nLink: <doc>\r\n\r\n"
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"3;x=y\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"
+    )
+    cut = sample.index(b"abc") + 1
+
+    def frames_for(data, boundary):
+        frames = []
+        for number, (offset, payload) in enumerate(
+            ((0, data[:boundary]), (boundary, data[boundary:])), 1
+        ):
+            wire = bytes(
+                IP(src=source[0], dst=destination[0])
+                / TCP(sport=source[1], dport=destination[1], seq=90 + offset, flags="PA")
+                / payload
+            )
+            frames.append(Frame(number, number, 101, len(wire), wire))
+        return frames
+
+    frames = frames_for(sample, cut)
+    expected = WireDigest(len(sample), sha256(sample).digest())
+    spans = verify_http_evidence(
+        iter(reversed(frames)), source, destination, expected, response=True
+    )
+    assert {item.name for item in spans if item.part == "header"} == {"link", "transfer-encoding"}
+    assert sum(item.part == "start" for item in spans) == 2
+    assert [
+        (item.frame_number, item.span.read(frames[item.frame_number - 1].data))
+        for item in spans
+        if item.part == "body"
+    ] == [(1, b"a"), (2, b"bc"), (2, b"de")]
+    assert sum(item.span.size for item in spans) == len(sample)
+    assert not verify_http_evidence(frames[1:], source, destination, expected, response=True)
+
+    fallback = b"HTTP/1.1 200 OK\nX-Test: value\n\npayload"
+    fallback_frames = frames_for(fallback, 12)
+    expected = WireDigest(len(fallback), sha256(fallback).digest())
+    spans = verify_http_evidence(fallback_frames, source, destination, expected, response=True)
+    assert {item.part for item in spans} == {"wire"}
+    assert sum(item.span.size for item in spans) == len(fallback)

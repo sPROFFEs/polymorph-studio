@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0 — Desktop modernization (unreleased)
+## 2.2.0 — Desktop modernization
 
 - Added the Qt desktop workspace, offline inspection, passive capture controls, independent byte and field editing, and versioned SQLite sessions.
 - Introduced declarative protocol definitions, offline rule simulation, payload views, conversation statistics, explicit Python sample execution and offline documentation.
@@ -12,6 +12,8 @@
 - Added byte-verified HTTP evidence in TCP captures, with navigation to the frame spans contributing verified bytes. The local service can use TLS with a verified localhost certificate.
 - Added inline hexadecimal and ASCII editing, a Byte Interpreter for selected working-copy bytes, and derived UDP PCAPNG export with recalculated lengths and checksums.
 - Enabled display-filter snapshots while passive capture continues. Diagnostic reports can optionally include interface names and the configuration path.
+- Added HTTP start-line, header and body evidence, HTTPS listeners with explicitly supplied certificates, and links to original TCP segments and IPv4/IPv6 fragments reported by TShark.
+- Added undoable UDP payload resizing and SQLite project format version 4, with migration from versions 1 to 3. Translated the offline protocol encyclopedia, contextual field reference and glossary into Spanish.
 - Added passive Ethernet neighbor auditing for ARP and IPv6 NDP, capture-scoped MAC claim findings, original frame evidence, and headless JSON export.
 - Added passive gateway and DNS auditing for DHCPv4 and IPv6 Router Advertisements, with configuration variants, byte navigation and JSON export.
 - Enabled tagged releases of the verified Python wheel and source distribution with SHA-256 checksums. Approved desktop archives can be attached to the same release.

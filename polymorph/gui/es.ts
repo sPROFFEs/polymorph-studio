@@ -565,6 +565,10 @@
             <source>Protocol help</source>
             <translation>Ayuda del protocolo</translation>
         </message>
+        <message>
+            <source>Go to referenced frame</source>
+            <translation>Ir a la trama referenciada</translation>
+        </message>
     </context>
     <context>
         <name>ProtocolFieldDialog</name>
@@ -1898,6 +1902,38 @@
             <source>Full report</source>
             <translation>Informe completo</translation>
         </message>
+        <message>
+            <source>Resize UDP Payload…</source>
+            <translation>Cambiar el tamaño de la carga UDP…</translation>
+        </message>
+        <message>
+            <source>Enter pairs of hexadecimal digits.</source>
+            <translation>Introduce pares de dígitos hexadecimales.</translation>
+        </message>
+        <message>
+            <source>Resize UDP Payload</source>
+            <translation>Cambiar el tamaño de la carga UDP</translation>
+        </message>
+        <message>
+            <source>Enter the complete new UDP payload as hexadecimal bytes.</source>
+            <translation>Introduce la nueva carga UDP completa como bytes hexadecimales.</translation>
+        </message>
+        <message>
+            <source>The selected packet changed before the UDP edit finished.</source>
+            <translation>El paquete seleccionado cambió antes de que terminara la edición UDP.</translation>
+        </message>
+        <message>
+            <source>Original bytes · Frame %1</source>
+            <translation>Bytes originales · Trama %1</translation>
+        </message>
+        <message>
+            <source>Could not load the service CA. Check the PEM file.</source>
+            <translation>No se pudo cargar la CA del servicio. Comprueba el archivo PEM.</translation>
+        </message>
+        <message>
+            <source>Could not load the listener certificate and unencrypted PEM key.</source>
+            <translation>No se pudieron cargar el certificado de escucha y la clave PEM sin cifrar.</translation>
+        </message>
     </context>
     <context>
         <name>CaptureFields</name>
@@ -2370,10 +2406,6 @@
             <translation>Verificar TLS hacia el servicio local</translation>
         </message>
         <message>
-            <source>Requires a certificate valid for localhost. The client URL uses HTTP.</source>
-            <translation>Requiere un certificado válido para localhost. La URL del cliente usa HTTP.</translation>
-        </message>
-        <message>
             <source>System trust store</source>
             <translation>Almacén de confianza del sistema</translation>
         </message>
@@ -2468,6 +2500,66 @@
         <message>
             <source>Request</source>
             <translation>Solicitud</translation>
+        </message>
+        <message>
+            <source>Requires a service certificate valid for localhost.</source>
+            <translation>Requiere un certificado del servicio válido para localhost.</translation>
+        </message>
+        <message>
+            <source>Use HTTPS for the audit listener</source>
+            <translation>Usar HTTPS para el servicio de escucha de auditoría</translation>
+        </message>
+        <message>
+            <source>Use your own localhost certificate and configure the client to trust its CA.</source>
+            <translation>Usa tu certificado de localhost y configura el cliente para que confíe en su CA.</translation>
+        </message>
+        <message>
+            <source>HTTP part</source>
+            <translation>Parte HTTP</translation>
+        </message>
+        <message>
+            <source>Listener certificate (PEM)</source>
+            <translation>Certificado de escucha (PEM)</translation>
+        </message>
+        <message>
+            <source>Select the listener certificate</source>
+            <translation>Selecciona el certificado de escucha</translation>
+        </message>
+        <message>
+            <source>Listener private key (PEM)</source>
+            <translation>Clave privada de escucha (PEM)</translation>
+        </message>
+        <message>
+            <source>Select the unencrypted listener key</source>
+            <translation>Selecciona la clave de escucha sin cifrar</translation>
+        </message>
+        <message>
+            <source>Select a certificate and private key for the listener.</source>
+            <translation>Selecciona un certificado y una clave privada para la escucha.</translation>
+        </message>
+        <message>
+            <source>Listener TLS</source>
+            <translation>TLS de escucha</translation>
+        </message>
+        <message>
+            <source>The audit listener uses HTTPS.</source>
+            <translation>El servicio de escucha de auditoría utiliza HTTPS.</translation>
+        </message>
+        <message>
+            <source>Start line</source>
+            <translation>Línea inicial</translation>
+        </message>
+        <message>
+            <source>HTTP framing</source>
+            <translation>Delimitación HTTP</translation>
+        </message>
+        <message>
+            <source>Message body</source>
+            <translation>Cuerpo del mensaje</translation>
+        </message>
+        <message>
+            <source>Complete wire bytes</source>
+            <translation>Bytes completos del mensaje</translation>
         </message>
     </context>
     <context>

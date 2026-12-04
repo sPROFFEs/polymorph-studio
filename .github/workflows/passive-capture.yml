@@ -8,6 +8,7 @@ on:
       - 'polymorph/core/audit_correlation.py'
       - 'polymorph/core/decode.py'
       - 'polymorph/core/frames.py'
+      - 'polymorph/core/http_spans.py'
       - 'tests/live_capture_smoke.py'
   workflow_dispatch:
 

@@ -22,9 +22,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from polymorph.backends.http_audit import LOOPBACK, AuditConfig, AuditRecord, LocalHttpAudit
-from polymorph.core.analysis import StreamContribution
-from polymorph.core.audit_correlation import AuditConnection
+from polymorph.backends.http_audit import AuditConfig, AuditRecord, ListenerTls, LocalHttpAudit
+from polymorph.core.audit_correlation import AuditConnection, HttpSpanEvidence
 from polymorph.gui.conversations import endpoint_label
 from polymorph.gui.models import timestamp
 from polymorph.gui.report_table import ReportTable
@@ -37,7 +36,7 @@ HISTORY_LIMIT = 500
 class HttpPayloadEvidence:
     connection: AuditConnection
     response: bool
-    contribution: StreamContribution
+    contribution: HttpSpanEvidence
 
 
 class HttpAuditPanel(QWidget):
@@ -75,9 +74,7 @@ class HttpAuditPanel(QWidget):
             self.tr("Body previews may contain private data and are excluded from reports")
         )
         self.service_tls = QCheckBox(self.tr("Verify TLS to the local service"))
-        self.service_tls.setToolTip(
-            self.tr("Requires a certificate valid for localhost. The client URL uses HTTP.")
-        )
+        self.service_tls.setToolTip(self.tr("Requires a service certificate valid for localhost."))
         self.ca_path = QLineEdit()
         self.ca_path.setPlaceholderText(self.tr("System trust store"))
         self.ca_path.setClearButtonEnabled(True)
@@ -85,6 +82,13 @@ class HttpAuditPanel(QWidget):
         self.ca_browse = QPushButton(self.tr("Browse…"))
         self.ca_browse.clicked.connect(self.browse_ca)
         self.service_tls.toggled.connect(self.update_tls_controls)
+        self.listener_tls = QCheckBox(self.tr("Use HTTPS for the audit listener"))
+        self.listener_tls.setToolTip(
+            self.tr("Use your own localhost certificate and configure the client to trust its CA.")
+        )
+        self.listener_certificate = QLineEdit()
+        self.listener_key = QLineEdit()
+        self.listener_tls.toggled.connect(self.update_tls_controls)
         self.endpoint = QLineEdit()
         self.endpoint.setReadOnly(True)
         self.endpoint.setPlaceholderText(self.tr("Available when the audit starts"))
@@ -140,6 +144,7 @@ class HttpAuditPanel(QWidget):
             (
                 self.tr("Connection"),
                 self.tr("Message"),
+                self.tr("HTTP part"),
                 self.tr("Frame"),
                 self.tr("Frame offset"),
                 self.tr("Bytes"),
@@ -190,7 +195,7 @@ class HttpAuditPanel(QWidget):
         heading.addWidget(instructions, 1)
         heading.addWidget(help_button)
         layout.addLayout(heading)
-        controls = QFormLayout()
+        controls = self.controls = QFormLayout()
         controls.addRow(self.tr("Local service port"), self.upstream)
         controls.addRow(self.tr("Audit listener port"), self.listen)
         controls.addRow(self.tr("Exchange deadline"), self.timeout)
@@ -199,6 +204,17 @@ class HttpAuditPanel(QWidget):
         ca_control.addWidget(self.ca_path, 1)
         ca_control.addWidget(self.ca_browse)
         controls.addRow(self.tr("Trusted CA (PEM)"), ca_control)
+        controls.addRow(self.listener_tls)
+        controls.addRow(
+            self.tr("Listener certificate (PEM)"),
+            self.file_control(
+                self.listener_certificate, self.tr("Select the listener certificate")
+            ),
+        )
+        controls.addRow(
+            self.tr("Listener private key (PEM)"),
+            self.file_control(self.listener_key, self.tr("Select the unencrypted listener key")),
+        )
         controls.addRow(self.previews)
         layout.addLayout(controls)
         address = QHBoxLayout()
@@ -225,6 +241,16 @@ class HttpAuditPanel(QWidget):
     def start_session(self):
         use_tls = self.service_tls.isChecked()
         ca_path = self.ca_path.text().strip()
+        listener = None
+        if self.listener_tls.isChecked():
+            certificate = self.listener_certificate.text().strip()
+            key = self.listener_key.text().strip()
+            if not certificate or not key:
+                self.state.setText(
+                    self.tr("Select a certificate and private key for the listener.")
+                )
+                return
+            listener = ListenerTls(Path(certificate), Path(key))
         try:
             config = AuditConfig(
                 self.upstream.value(),
@@ -233,6 +259,7 @@ class HttpAuditPanel(QWidget):
                 self.previews.isChecked(),
                 use_tls,
                 Path(ca_path) if use_tls and ca_path else None,
+                listener,
             )
         except ValueError:
             self.state.setText(self.tr("Choose different listener and service ports."))
@@ -240,17 +267,36 @@ class HttpAuditPanel(QWidget):
         self.start_requested.emit(config)
 
     def browse_ca(self):
+        self.browse_certificate(self.ca_path, self.tr("Select a trusted CA certificate"))
+
+    def file_control(self, field: QLineEdit, prompt: str) -> QWidget:
+        container = QWidget()
+        row = QHBoxLayout(container)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(field, 1)
+        field.setAccessibleName(prompt)
+        button = QPushButton(self.tr("Browse…"))
+        button.clicked.connect(lambda: self.browse_certificate(field, prompt))
+        row.addWidget(button)
+        return container
+
+    def browse_certificate(self, field, prompt):
         path, _ = QFileDialog.getOpenFileName(
-            self, self.tr("Select a trusted CA certificate"), "", "PEM (*.pem *.crt);;All files (*)"
+            self, prompt, "", "PEM (*.pem *.crt *.key);;All files (*)"
         )
         if path:
-            self.ca_path.setText(path)
+            field.setText(path)
 
     def update_tls_controls(self, *_):
         self.service_tls.setEnabled(self.session is None)
         enabled = self.session is None and self.service_tls.isChecked()
         self.ca_path.setEnabled(enabled)
         self.ca_browse.setEnabled(enabled)
+        self.listener_tls.setEnabled(self.session is None)
+        for field in (self.listener_certificate, self.listener_key):
+            widget = field.parentWidget()
+            widget.setEnabled(self.session is None)
+            self.controls.setRowVisible(widget, self.listener_tls.isChecked())
 
     def attach(self, session: LocalHttpAudit):
         self.clear_history()
@@ -296,7 +342,7 @@ class HttpAuditPanel(QWidget):
         port = state.port if state else None
         active = self.session is not None
         stopping = active and state.stopping
-        address = f"http://{LOOPBACK}:{port}" if port and not stopping else ""
+        address = self.session.client_url(port) if self.session and port and not stopping else ""
         if self.endpoint.text() != address:
             self.endpoint.setText(address)
         self.copy_token.setEnabled(bool(port and not stopping))
@@ -378,6 +424,8 @@ class HttpAuditPanel(QWidget):
                     "A verified TLS connection to the local service was not established."
                 )
             views[self.tr("Service TLS")] = status
+        if result.listener_tls:
+            views[self.tr("Listener TLS")] = self.tr("The audit listener uses HTTPS.")
         if legs:
             views[self.tr("TCP connections")] = "\n".join(
                 f"{label} · {endpoint_label(connection.source)} → {endpoint_label(connection.destination)}"
@@ -444,9 +492,17 @@ class HttpAuditPanel(QWidget):
             else self.tr("Polymorph ↔ Service")
         )
         part = row.contribution
+        description = {
+            "start": self.tr("Start line"),
+            "header": part.name,
+            "framing": self.tr("HTTP framing"),
+            "body": self.tr("Message body"),
+            "wire": self.tr("Complete wire bytes"),
+        }[part.part]
         return (
             label,
             self.tr("Response") if row.response else self.tr("Request"),
+            description,
             part.frame_number,
             f"0x{part.span.start:X}",
             part.span.size,

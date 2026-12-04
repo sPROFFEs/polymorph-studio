@@ -20,7 +20,7 @@ from polymorph.core.rules import compile_rules
 from polymorph.core.storage import WorkspaceLimits
 from polymorph.core.templates import ProtocolTemplate, object_map
 
-VERSION = 3
+VERSION = 4
 MAX_META = 8 * 1024 * 1024
 MAX_ANNOTATIONS = 16 * 1024 * 1024
 SCHEMA = """
@@ -178,9 +178,12 @@ def _records(
         )
 
 
-def _validate_entry(entry: Entry) -> int:
-    if entry.working is not None and len(entry.working) != len(entry.frame.data):
-        raise ValueError("Working copy length differs from its original")
+def _validate_entry(entry: Entry, *, resizable: bool = True) -> int:
+    if entry.working is not None:
+        if len(entry.working) > MAX_FRAME or (not entry.working and entry.frame.data):
+            raise ValueError("Invalid working copy length")
+        if not resizable and len(entry.working) != len(entry.frame.data):
+            raise ValueError("Working copy length differs from its original")
     if len(entry.comment) > 8192 or not 0 <= entry.flags <= 7:
         raise ValueError("Invalid annotation")
     if len(entry.history) > 64 or any(len(value) > 512 for value in entry.history):
@@ -233,7 +236,7 @@ def _read_header(connection: sqlite3.Connection) -> tuple[dict[str, object], int
     connection.execute("PRAGMA trusted_schema=OFF")
     connection.execute("PRAGMA query_only=ON")
     version = connection.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (1, 2, VERSION):
+    if version not in (1, 2, 3, VERSION):
         raise ValueError(f"Unsupported session version {version}")
     tables = connection.execute("PRAGMA table_list").fetchall()
     required = {"frames", "settings"}
@@ -384,7 +387,7 @@ def _entries(
             flags,
             tuple(cast(list[str], edit_log)),
         )
-        annotations += _validate_entry(entry)
+        annotations += _validate_entry(entry, resizable=version >= 4)
         if annotations > MAX_ANNOTATIONS:
             raise ValueError("Session annotations exceed 16 MiB")
         yield entry

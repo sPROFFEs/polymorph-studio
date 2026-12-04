@@ -12,7 +12,7 @@ from queue import Empty, Full, Queue
 from secrets import compare_digest, token_urlsafe
 from threading import Lock
 from time import monotonic_ns, time_ns
-from typing import TypeAlias
+from typing import TypeAlias, cast
 
 import h11
 
@@ -54,6 +54,20 @@ Incoming: TypeAlias = (
 
 
 @dataclass(frozen=True, slots=True)
+class ListenerTls:
+    certificate: Path
+    private_key: Path
+
+
+class AuditTlsConfigurationError(ValueError):
+    """A local TLS file could not be loaded."""
+
+    def __init__(self, role: str) -> None:
+        self.role = role
+        super().__init__(f"Could not load {role} TLS configuration")
+
+
+@dataclass(frozen=True, slots=True)
 class AuditConfig:
     target_port: int
     listen_port: int = 0
@@ -61,6 +75,7 @@ class AuditConfig:
     body_previews: bool = False
     service_tls: bool = False
     service_ca: Path | None = None
+    listener_tls: ListenerTls | None = None
 
     def __post_init__(self) -> None:
         if type(self.target_port) is not int or not 1 <= self.target_port <= 65535:
@@ -96,6 +111,7 @@ class AuditRecord:
     service_connection: AuditConnection | None = None
     service_tls: bool = False
     certificate_error: bool = False
+    listener_tls: bool = False
 
     def report(self) -> dict[str, object]:
         return {
@@ -110,6 +126,7 @@ class AuditRecord:
             "response_header_names": self.response_headers,
             "service_tls": self.service_tls,
             "certificate_error": self.certificate_error,
+            "listener_tls": self.listener_tls,
         }
 
 
@@ -261,10 +278,25 @@ def _service_tls_context(ca_file: Path | None) -> ssl.SSLContext:
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.hostname_checks_common_name = False
     context.set_alpn_protocols(["http/1.1"])
-    if ca_file is None:
-        context.load_default_certs(ssl.Purpose.SERVER_AUTH)
-    else:
-        context.load_verify_locations(cafile=ca_file)
+    try:
+        if ca_file is None:
+            context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+        else:
+            context.load_verify_locations(cafile=ca_file)
+    except OSError as error:
+        raise AuditTlsConfigurationError("service") from error
+    return context
+
+
+def _listener_tls_context(config: ListenerTls) -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.set_alpn_protocols(["http/1.1"])
+    try:
+        # An empty password suppresses OpenSSL's interactive prompt for encrypted PEM keys.
+        context.load_cert_chain(config.certificate, config.private_key, password="")
+    except OSError as error:
+        raise AuditTlsConfigurationError("listener") from error
     return context
 
 
@@ -281,6 +313,7 @@ class LocalHttpAudit:
         self._clients: dict[asyncio.Task[None], asyncio.StreamWriter] = {}
         self._port: int | None = None
         self._service_tls: ssl.SSLContext | None = None
+        self._listener_tls: ssl.SSLContext | None = None
         self._stopping = self._ran = False
         self._completed = self._rejected = self._failed = self._lost = 0
 
@@ -303,6 +336,14 @@ class LocalHttpAudit:
             except Empty:
                 break
         return tuple(records)
+
+    def client_url(self, port: int) -> str:
+        scheme = "https" if self.config.listener_tls else "http"
+        return f"{scheme}://{self._authority(port)}"
+
+    def _authority(self, port: int | None) -> str:
+        host = TLS_SERVICE_NAME if self.config.listener_tls else LOOPBACK
+        return f"{host}:{port}"
 
     def stop(self) -> None:
         """Request immediate shutdown and cancellation of accepted exchanges."""
@@ -331,6 +372,8 @@ class LocalHttpAudit:
                 return
             if self.config.service_tls:
                 self._service_tls = _service_tls_context(self.config.service_ca)
+            if self.config.listener_tls:
+                self._listener_tls = _listener_tls_context(self.config.listener_tls)
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
                 exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
                 if exclusive is not None:
@@ -349,6 +392,8 @@ class LocalHttpAudit:
                 try:
                     await wake.wait()
                 finally:
+                    # Let any already accepted sockets register while the listener still exists.
+                    await asyncio.sleep(0)
                     server.close()
                     clients = tuple(self._clients.items())
                     for task, writer in clients:
@@ -369,6 +414,9 @@ class LocalHttpAudit:
             with self._lock:
                 self._rejected += 1
             return
+        if self._listener_tls is not None:
+            # Admit and track the socket before starting TLS so stop also cancels handshakes.
+            cast(asyncio.Transport, writer.transport).pause_reading()
         task = asyncio.create_task(self._exchange(reader, writer))
         self._clients[task] = writer
         task.add_done_callback(self._clients.pop)
@@ -378,7 +426,7 @@ class LocalHttpAudit:
         if len(tokens) != 1 or not compare_digest(tokens[0], self.token.encode("ascii")):
             raise Rejection(403)
         if request.http_version != b"1.1" or _values(headers, b"host") != [
-            f"{LOOPBACK}:{self.state().port}".encode("ascii")
+            self._authority(self.state().port).encode("ascii")
         ]:
             raise Rejection(400)
         if request.method not in METHODS:
@@ -402,7 +450,8 @@ class LocalHttpAudit:
         client_endpoints = _endpoints(writer)
         service_connection = None
         connection = h11.Connection(h11.SERVER, max_incomplete_event_size=MAX_HEADERS)
-        client_request, client_response = WireTrace(), WireTrace()
+        client_request = WireTrace(enabled=self._listener_tls is None)
+        client_response = WireTrace(enabled=self._listener_tls is None)
         service_request = WireTrace(enabled=self._service_tls is None)
         service_response = WireTrace(enabled=self._service_tls is None)
         service_trailing = False
@@ -413,9 +462,15 @@ class LocalHttpAudit:
         body = response_body = b""
         status = 400
         upstream = False
+        http_ready = self._listener_tls is None
         outcome = "rejected"
         try:
             async with asyncio.timeout(self.config.timeout):
+                if self._listener_tls is not None:
+                    await writer.start_tls(
+                        self._listener_tls, ssl_handshake_timeout=min(self.config.timeout, 5)
+                    )
+                    http_ready = True
                 event = await _next(reader, connection, client_request)
                 if isinstance(event, h11.ConnectionClosed):
                     return
@@ -485,9 +540,21 @@ class LocalHttpAudit:
             else:
                 status = 502 if upstream else 400
             outcome = "failed" if upstream else "rejected"
-            await self._error(writer, connection, status)
+            if http_ready:
+                await self._error(writer, connection, status)
+            else:
+                writer.transport.abort()
         finally:
             writer.close()
+            if self._listener_tls is not None and http_ready:
+                try:
+                    async with asyncio.timeout(0.25):
+                        await writer.wait_closed()
+                except asyncio.CancelledError:
+                    writer.transport.abort()
+                    raise
+                except OSError:
+                    writer.transport.abort()
         preview = PREVIEW_BYTES if self.config.body_previews else 0
         duration = monotonic_ns() - first
         client_connection = None
@@ -522,6 +589,7 @@ class LocalHttpAudit:
             service_connection,
             self.config.service_tls,
             certificate_error,
+            self.config.listener_tls is not None,
         )
         with self._lock:
             if outcome == "completed":

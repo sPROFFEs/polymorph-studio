@@ -148,13 +148,33 @@ def display_matches(frames: Iterable[Frame], expression: str) -> set[int]:
         return {numbers[index - 1] for index in indexes if 1 <= index <= len(numbers)}
 
 
-def _pdml_node(element: ET.Element, data: bytes | None, depth: int) -> Field:
+REASSEMBLY_REFERENCES = frozenset(
+    f"{protocol}.{name}"
+    for protocol, names in (
+        ("tcp", ("segment", "segment.error", "reassembled_in")),
+        ("ip", ("fragment", "fragment.error", "reassembled_in")),
+        ("ipv6", ("fragment", "fragment.error", "reassembled_in")),
+    )
+    for name in names
+)
+
+
+def _pdml_node(
+    element: ET.Element, data: bytes | None, depth: int, snapshot: tuple[int, ...]
+) -> Field:
     name = element.get("name", "")
     label = element.get("showname") or name or element.tag
     value = element.get("show", "")
     offset = element.get("pos", "").strip()
     size = element.get("size", "").strip()
     wire = element.get("unmaskedvalue") or element.get("value", "")
+    related = None
+    if snapshot and name in REASSEMBLY_REFERENCES and value.isdecimal() and len(value) < 10:
+        index = int(value)
+        if 1 <= index <= len(snapshot):
+            related = snapshot[index - 1]
+            value = str(related)
+            label = name
     span = None
     if (
         data is not None
@@ -173,15 +193,19 @@ def _pdml_node(element: ET.Element, data: bytes | None, depth: int) -> Field:
                     pass
     children = (
         tuple(
-            _pdml_node(node, data, depth + 1) for node in element if node.tag in ("proto", "field")
+            _pdml_node(node, data, depth + 1, snapshot)
+            for node in element
+            if node.tag in ("proto", "field")
         )
         if depth < 32
         else ()
     )
-    return Field(name, label, value, span, children=children)
+    return Field(name, label, value, span, children=children, related_frame=related)
 
 
-def _parse_pdml(output: str, data: bytes | None) -> tuple[Field, ...]:
+def _parse_pdml(
+    output: str, data: bytes | None, snapshot: tuple[int, ...] = ()
+) -> tuple[Field, ...]:
     if "<!DOCTYPE" in output.upper():
         raise ValueError("TShark returned an unsupported PDML document")
     try:
@@ -191,7 +215,7 @@ def _parse_pdml(output: str, data: bytes | None) -> tuple[Field, ...]:
     packet = root.find("packet")
     if packet is None:
         return ()
-    return tuple(_pdml_node(node, data, 0) for node in packet if node.tag == "proto")
+    return tuple(_pdml_node(node, data, 0, snapshot) for node in packet if node.tag == "proto")
 
 
 def dissect(frame: Frame) -> tuple[Field, ...]:
@@ -205,10 +229,12 @@ def dissect(frame: Frame) -> tuple[Field, ...]:
 def dissect_in_context(frames: Iterable[Frame], frame_number: int) -> tuple[Field, ...]:
     """Run two-pass dissection on a snapshot and return context fields without physical spans."""
     position = None
+    numbers: list[int] = []
 
     def indexed() -> Iterator[Frame]:
         nonlocal position
         for index, frame in enumerate(frames, 1):
+            numbers.append(frame.number)
             if frame.number == frame_number:
                 position = index
             yield frame
@@ -231,7 +257,7 @@ def dissect_in_context(frames: Iterable[Frame], frame_number: int) -> tuple[Fiel
             timeout=90,
             max_output=16 * 1024 * 1024,
         )
-    return _parse_pdml(output, None)
+    return _parse_pdml(output, None, tuple(numbers))
 
 
 class PassiveCapture:

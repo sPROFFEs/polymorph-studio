@@ -75,6 +75,7 @@ class Field:
     mask: int | None = None
     children: tuple["Field", ...] = ()
     choices: tuple[tuple[int, str], ...] = ()
+    related_frame: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

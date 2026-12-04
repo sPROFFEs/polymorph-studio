@@ -110,3 +110,33 @@ def test_capture_context_includes_reassembled_http():
         for node in fields
     )
     assert all(node.span is None for node in fields)
+    references = {node.related_frame for node in fields if node.name == "tcp.segment"}
+    assert 40 in references
+    assert references <= {40, 50}
+
+
+@pytest.mark.skipif(executable("tshark") is None, reason="TShark unavailable")
+@pytest.mark.parametrize("version", [4, 6])
+def test_context_links_reassembled_ip_fragments_by_original_frame_number(version):
+    from scapy.all import IP, UDP, IPv6, IPv6ExtHdrFragment, fragment, fragment6
+
+    from polymorph.core.frames import Frame
+
+    payload = UDP(sport=43000, dport=8000) / bytes(range(40))
+    if version == 4:
+        packets = fragment(IP(src="192.0.2.1", dst="192.0.2.2") / payload, fragsize=16)
+        name = "ip.fragment"
+    else:
+        ipv6 = IPv6(src="2001:db8::1", dst="2001:db8::2") / IPv6ExtHdrFragment(id=9)
+        packets = fragment6(ipv6 / payload, 64)
+        name = "ipv6.fragment"
+    frames = [
+        Frame(20 * index, index * 1_000_000, 101, len(data), data)
+        for index, packet in enumerate(packets, 1)
+        if (data := bytes(packet))
+    ]
+    fields = tuple(fields_in(dissect_in_context(frames, frames[-1].number)))
+    assert {node.related_frame for node in fields if node.name == name} == {
+        frame.number for frame in frames
+    }
+    assert all(node.span is None for node in fields)

@@ -189,6 +189,6 @@ class HexModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.TextAlignmentRole and 0 < column < 17:
             return Qt.AlignmentFlag.AlignCenter
         if role == Qt.ItemDataRole.BackgroundRole and 0 < column < 17 and position < len(data):
-            if data[position] != self.working.original[position]:
+            if data[position : position + 1] != self.working.original[position : position + 1]:
                 return QBrush(QColor(193, 128, 40, 100))
         return None

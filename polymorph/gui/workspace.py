@@ -7,6 +7,7 @@ from pathlib import Path
 from polymorph.backends.capture import read_capture
 from polymorph.core.analysis import FlowKey, flow_key
 from polymorph.core.decode import decode
+from polymorph.core.editing import working_frame
 from polymorph.core.frames import Frame, PacketInfo
 from polymorph.core.sessions import Entry, open_session_entries
 from polymorph.core.storage import FrameStore, StoredFrame, WorkspaceLimits
@@ -74,10 +75,11 @@ def capture_export_frames(
         frame = entry.frame.load()
         metadata = frame.capture
         if working and entry.working is not None and entry.working != frame.data:
+            frame = working_frame(frame, entry.working)
+            metadata = frame.capture
             if metadata.flags is not None:
                 # The original link-error bits do not describe the edited contents.
                 metadata = replace(metadata, flags=metadata.flags & 0xFFFF)
-            frame = replace(frame, data=entry.working)
         if include_notes and entry.comment and frame.timestamp_ns is not None:
             metadata = replace(metadata, comments=(*metadata.comments, entry.comment))
         yield replace(frame, capture=metadata) if metadata is not frame.capture else frame

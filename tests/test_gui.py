@@ -233,7 +233,7 @@ def test_spanish_labels_and_help(tmp_path):
     from PySide6.QtCore import Qt, QTranslator
 
     from polymorph.gui import app as desktop
-    from polymorph.gui.help import HelpCenter
+    from polymorph.gui.help import FIELD_HELP, GLOSSARY, PROTOCOLS, HelpCenter
 
     app = QApplication.instance() or QApplication([])
     translator = QTranslator()
@@ -242,9 +242,19 @@ def test_spanish_labels_and_help(tmp_path):
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     window = Window(settings)
     assert window.model.headerData(0, Qt.Orientation.Horizontal) == "Número"
-    help_center = HelpCenter(window)
+    help_center = HelpCenter(window, language="es")
+    assert set(help_center.protocols) == set(PROTOCOLS)
+    assert set(help_center.glossary) == set(GLOSSARY)
+    assert set(help_center.field_help) == set(FIELD_HELP)
     help_center.topic("tcp")
     assert "RFC" in help_center.browser.toHtml() or "rfc9293" in help_center.browser.toHtml()
+    assert "flujo fiable" in help_center.browser.toPlainText()
+    help_center.topic("tcp.seq_raw")
+    assert "SYN consume una posición" in help_center.browser.toPlainText()
+    help_center.search.setText("reensamblado")
+    assert "Reensamblado" in [
+        help_center.listing.item(row).text() for row in range(help_center.listing.count())
+    ]
     window.close()
     app.removeTranslator(translator)
 
