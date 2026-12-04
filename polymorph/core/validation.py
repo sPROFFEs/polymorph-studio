@@ -1,6 +1,7 @@
 """Internet checksums and validation of complete IPv4/IPv6 packet buffers."""
 
 from dataclasses import dataclass, replace
+from zlib import crc32
 
 from polymorph.core.decode import decode
 from polymorph.core.frames import Frame, Span
@@ -24,6 +25,26 @@ def checksum(data: bytes) -> int:
 
 
 def validate(frame: Frame, fix: bool = False) -> tuple[bytes, tuple[Check, ...]]:
+    data, checks = _validate_ip(frame, fix)
+    fcs = frame.fcs_span
+    if fcs is None or fcs.size != 4 or frame.link_type != 1 or fcs.start < 14:
+        if frame.capture.fcs_bits:
+            checks += (Check("Link FCS", "Unavailable for this capture or link type", None),)
+        return data, checks
+    actual = fcs.read(data)
+    expected = crc32(data[: fcs.start]).to_bytes(4, "little")
+    if fix and actual != expected:
+        data = data[: fcs.start] + expected
+    return data, checks + (
+        Check(
+            "Ethernet FCS",
+            f"Stored {actual.hex(' ')}; calculated {expected.hex(' ')}",
+            fix or actual == expected,
+        ),
+    )
+
+
+def _validate_ip(frame: Frame, fix: bool) -> tuple[bytes, tuple[Check, ...]]:
     data = frame.data
     info = decode(frame)
     checks: list[Check] = []
@@ -37,7 +58,8 @@ def validate(frame: Frame, fix: bool = False) -> tuple[bytes, tuple[Check, ...]]
     length_offset = offset + (2 if ipv4 else 4)
     declared = int.from_bytes(data[length_offset : length_offset + 2], "big")
     end = offset + declared + (0 if ipv4 else 40)
-    truncated_ip = end > len(data)
+    fcs = frame.fcs_span
+    truncated_ip = end > (fcs.start if fcs else len(data))
     checks.append(
         Check(
             "Structure",

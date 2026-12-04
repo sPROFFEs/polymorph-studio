@@ -50,8 +50,7 @@ class Decoder:
         self.protocol = label
         self.layers.append(Field(name, label, span=Span(start, size), children=fields))
 
-    def link(self, link_type: int) -> tuple[int, int]:
-        limit = len(self.data)
+    def link(self, link_type: int, limit: int) -> tuple[int, int]:
         if link_type == 1:
             self.need(0, 14, limit, "Ethernet")
             destination = self.field("eth.dst", 0, 6, "mac")
@@ -309,9 +308,10 @@ class Decoder:
 
 def decode(frame: Frame, include_fields: bool = True) -> PacketInfo:
     reader = Decoder(frame.data)
-    limit = len(frame.data)
+    fcs = frame.fcs_span
+    limit = fcs.start if fcs else len(frame.data)
     try:
-        start, kind = reader.link(frame.link_type)
+        start, kind = reader.link(frame.link_type, limit)
         if kind in (0x800, 0x86DD):
             start, end, protocol = (
                 reader.ipv4(start, limit) if kind == 0x800 else reader.ipv6(start, limit)
@@ -326,6 +326,8 @@ def decode(frame: Frame, include_fields: bool = True) -> PacketInfo:
     except ValueError as error:
         reader.details = str(error)
         reader.layers.append(Field("error", "Decode error", reader.details))
+    if fcs and include_fields:
+        reader.layers.append(Field("frame.fcs", "Captured FCS", fcs.read(frame.data).hex(" "), fcs))
     if not reader.details and len(frame.data) < frame.wire_length:
         reader.details = "Capture truncated"
     return PacketInfo(

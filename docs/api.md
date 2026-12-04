@@ -24,6 +24,8 @@ The core, capture readers and headless CLI can be used without Qt. The desktop's
 
 Frame.data is immutable. Span.start is zero-based and Span.end is exclusive. A missing span means the field lacks a verified physical mapping. Capture timestamps use nanoseconds relative to the Unix epoch. A Simple Packet Block may have no timestamp. A captured length can be smaller than the original wire length. Checksum results report valid, invalid or unavailable. Cryptographic integrity is outside this API.
 
+`Frame.capture` holds capture provenance. It contains packet comments, flags and a reported drop count when present. Its optional interface record describes the source section and interface index, snapshot length, description, comments and FCS length. PCAPNG export preserves supported options and can renumber interfaces. `export_capture(path, frames, allow_metadata_loss=True)` permits dropping supported PCAPNG-only options when writing classic PCAP. An explicitly recorded, byte-aligned FCS maps to a span when the captured frame is complete. `validate` checks and can repair a recorded four-byte Ethernet CRC. Other FCS formats produce an unavailable result.
+
 ## Protocol definitions
 
 ProtocolTemplate.from_json(source) validates a version 1 document. Its apply(data) method resolves the field spans and values for a particular buffer. An expression may reference earlier uint fields and use signed constants, parentheses, addition, subtraction, multiplication, integer division and remainder. Fields accept uint, bytes, hex, text, ipv4, ipv6 and mac. The endian property is big or little. Numeric masks can use decimal or a hex string. Enum keys are decimal integers.
@@ -73,6 +75,6 @@ compile_rules(source) returns rules in descending priority order. A rule predica
 
 ## Sessions and Python samples
 
-save_session(path, entries, metadata) atomically replaces a version 2 SQLite file. Entries combine the original frame and an optional working copy, annotation flags, comment and bounded edit log. load_session(path) opens the database read-only. Version 1 entries load with an empty edit history. Saving produces version 2.
+`save_session(path, entries, metadata)` atomically replaces a version 3 SQLite file. Entries combine the original frame, optional working copy, annotation flags, workspace note and bounded edit log. Capture provenance is stored separately with shared section and interface rows. `load_session(path)` opens the database read-only and accepts versions 1, 2 and 3. Versions 1 and 2 load without capture provenance, and version 1 loads with an empty edit history. The next save writes version 3.
 
 A Python sample source defines analyze(packet), where packet is immutable bytes. Return a value for the console or print to the console. run_source(source, data) runs the source explicitly, with a five-second timeout and a size limit for recorded output. Source uses the running account's rights. Source stays inert in imported projects.

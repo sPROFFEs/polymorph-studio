@@ -9,6 +9,7 @@ import pytest
 
 from polymorph.backends.capture import export_capture, read_capture, read_stream, write_pcapng
 from polymorph.core.analysis import conversations, inspect_payload
+from polymorph.core.capture_metadata import CaptureInterface, CaptureMetadata
 from polymorph.core.decode import decode
 from polymorph.core.editing import WorkingCopy, encode_value, field_value
 from polymorph.core.expressions import integer_expression
@@ -21,16 +22,26 @@ from polymorph.core.validation import validate, with_data
 
 
 def test_pcapng_roundtrip(capture, frames):
-    assert tuple(read_capture(capture)) == frames
+    actual = tuple(read_capture(capture))
+    assert tuple(replace(frame, capture=CaptureMetadata()) for frame in actual) == frames
+    assert {frame.capture.interface.index for frame in actual} == {0}
 
 
 def test_classic_pcap_and_failed_export_is_atomic(tmp_path, frames):
     target = tmp_path / "sample.pcap"
-    export_capture(target, frames)
-    assert tuple(read_capture(target)) == tuple(replace(frame, interface="") for frame in frames)
+    with pytest.raises(ValueError, match="omit capture metadata"):
+        export_capture(target, frames)
+    assert not target.exists()
+    export_capture(target, frames, allow_metadata_loss=True)
+    metadata = CaptureMetadata(CaptureInterface(1 << 20))
+    assert tuple(read_capture(target)) == tuple(
+        replace(frame, interface="", capture=metadata) for frame in frames
+    )
     before = target.read_bytes()
     with pytest.raises(ValueError, match="multiple link"):
-        export_capture(target, (frames[0], replace(frames[1], link_type=101)))
+        export_capture(
+            target, (frames[0], replace(frames[1], link_type=101)), allow_metadata_loss=True
+        )
     assert target.read_bytes() == before
 
 
@@ -43,13 +54,18 @@ def test_mixed_link_types_signed_timestamps_and_spb(frames):
     stream = io.BytesIO()
     write_pcapng(stream, sample)
     stream.seek(0)
-    assert tuple(read_stream(stream)) == sample
+    assert (
+        tuple(replace(frame, capture=CaptureMetadata()) for frame in read_stream(stream)) == sample
+    )
 
 
 def test_big_endian_pcap():
     source = b"\xa1\xb2\xc3\xd4" + struct.pack(">HHIIII", 2, 4, 0, 0, 65535, 101)
     source += struct.pack(">IIII", 10, 123, 1, 15) + b"\x45"
-    assert tuple(read_stream(io.BytesIO(source))) == (Frame(1, 10_000_123_000, 101, 15, b"\x45"),)
+    metadata = CaptureMetadata(CaptureInterface(65535))
+    assert tuple(read_stream(io.BytesIO(source))) == (
+        Frame(1, 10_000_123_000, 101, 15, b"\x45", capture=metadata),
+    )
 
 
 @pytest.mark.parametrize("cut", [1, 9, 29, 59, -1])
@@ -205,6 +221,13 @@ def test_session_roundtrip_migration_and_corruption(tmp_path, frames):
     save_session(path, entries, metadata)
     session = load_session(path)
     assert session.entries == entries and session.metadata == metadata
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("PRAGMA user_version=2")
+        connection.execute("ALTER TABLE frames DROP COLUMN capture_interface")
+        connection.execute("ALTER TABLE frames DROP COLUMN capture_options")
+        connection.execute("DROP TABLE capture_interfaces")
+        connection.execute("DROP TABLE capture_sections")
+    assert load_session(path).entries == entries
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("PRAGMA user_version=1")
         connection.execute("ALTER TABLE frames DROP COLUMN history")

@@ -186,6 +186,11 @@ class PacketTree(QTreeView):
                     lambda checked=False, value=value: QApplication.clipboard().setText(value)
                 )
             menu.addSeparator()
+        elif field.value:
+            menu.addAction(
+                self.tr("Copy text"), lambda: QApplication.clipboard().setText(field.value)
+            )
+            menu.addSeparator()
         menu.addAction(self.tr("Protocol help"), lambda: self.help_requested.emit(field.name))
         menu.exec(self.viewport().mapToGlobal(point))
 

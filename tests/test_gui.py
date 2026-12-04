@@ -1,5 +1,6 @@
 import os
 import time
+from dataclasses import replace
 
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
@@ -63,6 +64,59 @@ def test_desktop_capture_selection_and_session(tmp_path, capture):
     assert window.packets.isColumnHidden(4)
     assert window.analysis.views == {"Rule totals": "VLAN: 2"}
     window.close()
+
+
+def test_desktop_capture_comments_and_optional_note_export(tmp_path, frames, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from polymorph.backends.capture import export_capture, read_capture
+    from polymorph.core.capture_metadata import CaptureMetadata
+
+    source = tmp_path / "source.pcapng"
+    imported = replace(frames[0], capture=CaptureMetadata(comments=("imported diagnosis",)))
+    untimestamped = replace(frames[1], timestamp_ns=None)
+    export_capture(source, (imported, untimestamped))
+    app = QApplication.instance() or QApplication([])
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = Window(settings)
+    window.show()
+    assert window.open_path(source)
+    drain(app, lambda: window.selected_frame is not None)
+    assert window.current_fields[0].name == "capture.metadata"
+    assert any(field.value == "imported diagnosis" for field in window.current_fields[0].children)
+
+    window.filter_entry.setEditText("imported diagnosis")
+    window.apply_filter()
+    drain(app, lambda: "filter" not in window.pending_jobs)
+    assert window.proxy.rowCount() == 1
+    window.clear_filter()
+    window.annotate(0, replace(window.model.rows[0].entry, comment="local note"))
+    window.annotate(1, replace(window.model.rows[1].entry, comment="local note without timestamp"))
+    assert any(field.value == "local note" for field in window.current_fields[0].children)
+
+    target = tmp_path / "export.pcapng"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *_: (str(target), "PCAPNG (*.pcapng)")
+    )
+    prompts = []
+
+    def include_notes(_parent, _title, message, *_buttons):
+        prompts.append(message)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", include_notes)
+    window.export_original()
+    drain(app, lambda: "export" not in window.pending_jobs)
+    assert "without timestamps will stay in the project" in prompts[0]
+    saved = tuple(read_capture(target))
+    assert saved[0].capture.comments == ("imported diagnosis", "local note")
+    assert saved[1].timestamp_ns is None and not saved[1].capture.comments
+    assert window.model.rows[0].entry.frame.capture.comments == ("imported diagnosis",)
+
+    project = tmp_path / "notes.polymorph"
+    window.write_session(project, False)
+    drain(app, lambda: "save" not in window.pending_jobs)
+    assert window.close()
 
 
 def test_spanish_labels_and_help(tmp_path):

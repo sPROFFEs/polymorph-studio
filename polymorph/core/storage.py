@@ -5,6 +5,7 @@ from tempfile import SpooledTemporaryFile
 from threading import Lock
 from weakref import finalize
 
+from polymorph.core.capture_metadata import CaptureMetadata, CaptureMetadataBudget
 from polymorph.core.frames import Frame
 
 MIB = 1024 * 1024
@@ -60,12 +61,14 @@ class FrameStore:
         self._lock = Lock()
         self._size = 0
         self._count = 0
+        self._metadata = CaptureMetadataBudget()
 
     def add(self, frame: Frame, working_bytes: int = 0) -> "StoredFrame":
         with self._lock:
             offset = self._size
             size = len(frame.data)
             self.limits.check(self._count + 1, offset + size, working_bytes)
+            self._metadata.add(frame.interface, frame.capture)
             self._file.seek(offset)
             written = self._file.write(frame.data)
             if written != size:
@@ -81,6 +84,7 @@ class FrameStore:
             size,
             offset,
             self,
+            frame.capture,
         )
 
     def read(self, offset: int, size: int) -> bytes:
@@ -102,6 +106,7 @@ class StoredFrame:
     captured_length: int
     _offset: int
     _store: FrameStore
+    capture: CaptureMetadata = CaptureMetadata()
 
     @property
     def data(self) -> bytes:
@@ -115,4 +120,5 @@ class StoredFrame:
             self.wire_length,
             self.data,
             self.interface,
+            self.capture,
         )

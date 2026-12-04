@@ -1,6 +1,7 @@
 """Capture workspace records shared by UI models and background jobs."""
 
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from polymorph.backends.capture import read_capture
@@ -59,3 +60,23 @@ def read_workspace(path: Path, session: bool, limits: WorkspaceLimits) -> Worksp
 
     with open_session_entries(path, limits) as (metadata, items):
         return Workspace([convert(item) for item in items], metadata, path, limits)
+
+
+def capture_export_frames(
+    entries: Iterable[WorkspaceEntry],
+    *,
+    working: bool,
+    include_notes: bool = False,
+) -> Iterator[Frame]:
+    """Materialize an export snapshot with optional workspace annotations."""
+    for entry in entries:
+        frame = entry.frame.load()
+        metadata = frame.capture
+        if working and entry.working is not None and entry.working != frame.data:
+            if metadata.flags is not None:
+                # The original link-error bits do not describe the edited contents.
+                metadata = replace(metadata, flags=metadata.flags & 0xFFFF)
+            frame = replace(frame, data=entry.working)
+        if include_notes and entry.comment and frame.timestamp_ns is not None:
+            metadata = replace(metadata, comments=(*metadata.comments, entry.comment))
+        yield replace(frame, capture=metadata) if metadata is not frame.capture else frame

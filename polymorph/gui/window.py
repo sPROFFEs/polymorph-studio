@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from polymorph.backends.capture import export_capture
+from polymorph.backends.capture import export_capture, pcap_omits_metadata
 from polymorph.backends.wireshark import (
     PassiveCapture,
     display_matches,
@@ -79,6 +79,7 @@ from polymorph.core.storage import (
 )
 from polymorph.core.templates import ProtocolTemplate, fields_in, from_fields
 from polymorph.core.validation import validate, with_data
+from polymorph.gui.capture_fields import capture_fields
 from polymorph.gui.conversations import ConversationPanel, endpoint_label
 from polymorph.gui.filter_editor import DisplayFilterCompleter
 from polymorph.gui.help import HelpCenter
@@ -87,7 +88,7 @@ from polymorph.gui.inspectors import BytesPanel, FieldEditor, PacketTree, compac
 from polymorph.gui.models import HEADERS, SORT, PacketModel
 from polymorph.gui.protocol_samples import ProtocolSamplesPanel
 from polymorph.gui.tools import DefinitionPanel, PythonPanel, TextViews
-from polymorph.gui.workspace import Workspace, capture_row, read_workspace
+from polymorph.gui.workspace import Workspace, capture_export_frames, capture_row, read_workspace
 
 LOG = logging.getLogger(__name__)
 AREA = Qt.DockWidgetArea
@@ -800,26 +801,71 @@ class Window(QMainWindow):
         self.export(True)
 
     def export(self, working):
-        path, _ = QFileDialog.getSaveFileName(
-            self, self.tr("Export Capture"), "capture.pcapng", CAPTURE_TYPES
+        pcapng_filter, pcap_filter = self.tr("PCAPNG (*.pcapng)"), self.tr("PCAP (*.pcap)")
+        path, selected_filter = QFileDialog.getSaveFileName(
+            self, self.tr("Export Capture"), "capture.pcapng", f"{pcapng_filter};;{pcap_filter}"
         )
-        if path:
-            if not Path(path).suffix:
-                path += ".pcapng"
-            entries = tuple(row.entry for row in self.model.rows)
-            frames = (
-                with_data(entry.frame.load(), entry.working)
-                if working and entry.working is not None
-                else entry.frame.load()
+        if not path:
+            return
+        destination = Path(path)
+        if not destination.suffix:
+            destination = destination.with_suffix(
+                ".pcap" if selected_filter == pcap_filter else ".pcapng"
+            )
+        entries = tuple(row.entry for row in self.model.rows)
+        if not entries:
+            return
+        allow_loss = include_notes = False
+        if destination.suffix.casefold() == ".pcap":
+            first_interface = entries[0].frame.capture.interface
+            if any(
+                pcap_omits_metadata(entry.frame.interface, entry.frame.capture, first_interface)
                 for entry in entries
+            ):
+                answer = QMessageBox.question(
+                    self,
+                    self.tr("Classic PCAP metadata"),
+                    self.tr(
+                        "Classic PCAP will omit comments or capture interface metadata. Export anyway?"
+                    ),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+                allow_loss = True
+        elif any(entry.comment and entry.frame.timestamp_ns is not None for entry in entries):
+            message = self.tr("Include workspace notes as additional PCAPNG packet comments?")
+            if any(entry.comment and entry.frame.timestamp_ns is None for entry in entries):
+                message = self.tr(
+                    "Include workspace notes as PCAPNG comments for timestamped packets? "
+                    "Notes on packets without timestamps will stay in the project."
+                )
+            answer = QMessageBox.question(
+                self,
+                self.tr("Export workspace notes"),
+                message,
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.No,
             )
-            self.work(
-                "export",
-                lambda: (export_capture(Path(path), frames), path)[1],
-                lambda name: self.statusBar().showMessage(
-                    self.tr("Exported %1").replace("%1", name), 5000
-                ),
-            )
+            if answer == QMessageBox.StandardButton.Cancel:
+                return
+            include_notes = answer == QMessageBox.StandardButton.Yes
+        frames = capture_export_frames(entries, working=working, include_notes=include_notes)
+
+        def write():
+            export_capture(destination, frames, allow_metadata_loss=allow_loss)
+            return str(destination)
+
+        self.work(
+            "export",
+            write,
+            lambda name: self.statusBar().showMessage(
+                self.tr("Exported %1").replace("%1", name), 5000
+            ),
+        )
 
     def capture_configuration(self, devices, start):
         dialog = QDialog(self)
@@ -1069,6 +1115,7 @@ class Window(QMainWindow):
                             summary.protocol,
                             summary.info,
                             entry.comment,
+                            *frame.capture.comments,
                         )
                     ).casefold()
                     ok = expression.casefold() in values or needle in frame.data.lower()
@@ -1142,11 +1189,18 @@ class Window(QMainWindow):
                     row, replace(entry, flags=entry.flags ^ bit)
                 )
             )
-        menu.addAction(self.tr("Edit Comment…"), lambda: self.comment(row))
+        menu.addAction(self.tr("Edit Workspace Note…"), lambda: self.comment(row))
         menu.exec(self.packets.viewport().mapToGlobal(point))
 
     def annotate(self, row, entry):
+        previous = self.model.rows[row].entry
         self.model.rows[row].entry = entry
+        if self.selected_frame is entry.frame and entry.comment != previous.comment:
+            groups = tuple(
+                field for field in self.current_fields if field.name != "capture.metadata"
+            )
+            self.current_fields = (capture_fields(entry.frame, entry.comment), *groups)
+            self.tree.set_fields(self.current_fields, self.working)
         self.model.row_changed(row)
         self.proxy.invalidateFilter()
         self.mark_dirty()
@@ -1155,7 +1209,7 @@ class Window(QMainWindow):
     def comment(self, row):
         entry = self.model.rows[row].entry
         text, ok = QInputDialog.getMultiLineText(
-            self, self.tr("Packet Comment"), self.tr("Comment"), entry.comment
+            self, self.tr("Workspace Note"), self.tr("Note"), entry.comment
         )
         if ok:
             self.annotate(row, replace(entry, comment=text[:8192]))
@@ -1207,8 +1261,8 @@ class Window(QMainWindow):
             self.selected_frame = reference
             entry = self.model.rows[self.current].entry
             self.working = self.copies.get(frame.number) or WorkingCopy(frame.data, entry.working)
-            self.current_fields = fields
-            self.tree.set_fields(fields, self.working)
+            self.current_fields = (capture_fields(frame, entry.comment), *fields)
+            self.tree.set_fields(self.current_fields, self.working)
             self.bytes.reset(self.working)
             self.field_editor.set_field(None, self.working)
 

@@ -25,6 +25,11 @@ def main() -> int:
     convert = commands.add_parser("convert", help="Write an equivalent capture in PCAP or PCAPNG")
     convert.add_argument("capture", type=Path)
     convert.add_argument("output", type=Path)
+    convert.add_argument(
+        "--allow-metadata-loss",
+        action="store_true",
+        help="Permit classic PCAP to omit PCAPNG-only annotations and interface metadata",
+    )
     template = commands.add_parser("template", help="Generate a protocol definition from a frame")
     template.add_argument("capture", type=Path)
     template.add_argument("--number", type=int, default=1)
@@ -41,7 +46,11 @@ def main() -> int:
 
             MainInterface().run()  # type: ignore[no-untyped-call]
         elif args.command == "convert":
-            export_capture(args.output, read_capture(args.capture))
+            export_capture(
+                args.output,
+                read_capture(args.capture),
+                allow_metadata_loss=args.allow_metadata_loss,
+            )
         elif args.command == "template":
             frame = next(
                 (frame for frame in read_capture(args.capture) if frame.number == args.number), None

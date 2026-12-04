@@ -459,6 +459,10 @@
             <source>Info</source>
             <translation>Información</translation>
         </message>
+        <message>
+            <source>Capture comment</source>
+            <translation>Comentario de captura</translation>
+        </message>
     </context>
     <context>
         <name>PacketTree</name>
@@ -1225,18 +1229,6 @@
             <translation>Ignorar paquete</translation>
         </message>
         <message>
-            <source>Edit Comment…</source>
-            <translation>Editar comentario…</translation>
-        </message>
-        <message>
-            <source>Packet Comment</source>
-            <translation>Comentario del paquete</translation>
-        </message>
-        <message>
-            <source>Comment</source>
-            <translation>Comentario</translation>
-        </message>
-        <message>
             <source>Summary</source>
             <translation>Resumen</translation>
         </message>
@@ -1531,6 +1523,117 @@
         <message>
             <source>Export protocol sample comparison</source>
             <translation>Exportar comparación de muestras de protocolo</translation>
+        </message>
+        <message>
+            <source>PCAPNG (*.pcapng)</source>
+            <translation>PCAPNG (*.pcapng)</translation>
+        </message>
+        <message>
+            <source>PCAP (*.pcap)</source>
+            <translation>PCAP (*.pcap)</translation>
+        </message>
+        <message>
+            <source>Classic PCAP metadata</source>
+            <translation>Metadatos en PCAP clásico</translation>
+        </message>
+        <message>
+            <source>Classic PCAP will omit comments or capture interface metadata. Export anyway?</source>
+            <translation>PCAP clásico omitirá comentarios o metadatos de interfaces de captura. ¿Exportar de todos modos?</translation>
+        </message>
+        <message>
+            <source>Export workspace notes</source>
+            <translation>Exportar notas del proyecto</translation>
+        </message>
+        <message>
+            <source>Include workspace notes as additional PCAPNG packet comments?</source>
+            <translation>¿Incluir notas del proyecto como comentarios adicionales de paquetes en PCAPNG?</translation>
+        </message>
+        <message>
+            <source>Edit Workspace Note…</source>
+            <translation>Editar nota del proyecto…</translation>
+        </message>
+        <message>
+            <source>Workspace Note</source>
+            <translation>Nota del proyecto</translation>
+        </message>
+        <message>
+            <source>Note</source>
+            <translation>Nota</translation>
+        </message>
+        <message>
+            <source>Include workspace notes as PCAPNG comments for timestamped packets? Notes on packets without timestamps will stay in the project.</source>
+            <translation>¿Incluir en PCAPNG las notas de los paquetes con marca de tiempo? Las notas de los paquetes sin marca de tiempo se quedarán en el proyecto.</translation>
+        </message>
+    </context>
+    <context>
+        <name>CaptureFields</name>
+        <message>
+            <source>Captured length (B)</source>
+            <translation>Longitud capturada (B)</translation>
+        </message>
+        <message>
+            <source>Wire length (B)</source>
+            <translation>Longitud en el enlace (B)</translation>
+        </message>
+        <message>
+            <source>Link type</source>
+            <translation>Tipo de enlace</translation>
+        </message>
+        <message>
+            <source>Capture interface</source>
+            <translation>Interfaz de captura</translation>
+        </message>
+        <message>
+            <source>Snapshot length (B)</source>
+            <translation>Límite de captura por paquete (B)</translation>
+        </message>
+        <message>
+            <source>Unlimited</source>
+            <translation>Sin límite</translation>
+        </message>
+        <message>
+            <source>Source section index</source>
+            <translation>Índice de sección de origen</translation>
+        </message>
+        <message>
+            <source>Source interface ID</source>
+            <translation>ID de interfaz de origen</translation>
+        </message>
+        <message>
+            <source>Section comment</source>
+            <translation>Comentario de la sección</translation>
+        </message>
+        <message>
+            <source>Interface description</source>
+            <translation>Descripción de la interfaz</translation>
+        </message>
+        <message>
+            <source>Interface comment</source>
+            <translation>Comentario de la interfaz</translation>
+        </message>
+        <message>
+            <source>Recorded FCS length (bits)</source>
+            <translation>Longitud de la FCS registrada (bits)</translation>
+        </message>
+        <message>
+            <source>Original capture flags</source>
+            <translation>Indicadores originales de la captura</translation>
+        </message>
+        <message>
+            <source>Reported drops since the preceding packet</source>
+            <translation>Paquetes descartados desde el paquete anterior</translation>
+        </message>
+        <message>
+            <source>Packet capture comment</source>
+            <translation>Comentario de captura del paquete</translation>
+        </message>
+        <message>
+            <source>Workspace note</source>
+            <translation>Nota del proyecto</translation>
+        </message>
+        <message>
+            <source>Capture metadata</source>
+            <translation>Metadatos de captura</translation>
         </message>
     </context>
 </TS>

@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from polymorph.core.capture_metadata import CaptureMetadata
+
 ByteOrder = Literal["big", "little"]
 MAX_FRAME = 1 << 20
 
@@ -15,6 +17,7 @@ class Frame:
     wire_length: int
     data: bytes
     interface: str = ""
+    capture: CaptureMetadata = CaptureMetadata()
 
     def __post_init__(self) -> None:
         if self.number < 1 or not 0 <= self.link_type <= 0xFFFF:
@@ -23,10 +26,23 @@ class Frame:
             MAX_FRAME, self.wire_length
         ):
             raise ValueError("Invalid captured frame size")
+        interface = self.capture.interface
+        if interface and interface.snap_length and len(self.data) > interface.snap_length:
+            raise ValueError("Captured frame exceeds its interface snapshot length")
         if self.wire_length > 0xFFFFFFFF:
             raise ValueError("Invalid wire length")
         if self.timestamp_ns is not None and not -(1 << 63) <= self.timestamp_ns < (1 << 63):
             raise ValueError("Timestamp is outside the supported range")
+
+    @property
+    def fcs_span(self) -> "Span | None":
+        bits = self.capture.fcs_bits
+        if bits is None or bits == 0 or bits % 8 or len(self.data) != self.wire_length:
+            return None
+        size = bits // 8
+        if size >= len(self.data):
+            return None
+        return Span(len(self.data) - size, size)
 
 
 @dataclass(frozen=True, slots=True)

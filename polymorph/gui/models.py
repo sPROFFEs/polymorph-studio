@@ -1,6 +1,7 @@
 """Dense Qt models for frame summaries and selected packet bytes."""
 
 from datetime import datetime, timedelta, timezone
+from html import escape
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase
@@ -74,12 +75,17 @@ class PacketModel(QAbstractTableModel):
                     )
                     if entry.flags & bit
                 ]
+                if frame.capture.comments:
+                    markers.append(self.tr("Capture comment"))
                 if entry.comment:
                     markers.append(entry.comment.replace("\n", " "))
                 return " · ".join(filter(None, (item.info, *markers)))
             return values[column]
         if role == Qt.ItemDataRole.ToolTipRole:
-            return entry.comment or item.info
+            if frame.capture.comments or entry.comment:
+                notes = ([entry.comment] if entry.comment else []) + list(frame.capture.comments)
+                return "<pre>" + escape("\n".join(note[:500] for note in notes[:5])) + "</pre>"
+            return item.info
         if role == FONT and entry.flags & 3:
             font = QFont()
             font.setBold(True)

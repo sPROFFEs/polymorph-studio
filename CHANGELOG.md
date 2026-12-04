@@ -7,6 +7,7 @@
 - Added visual protocol field editing, reordering and dependency-aware renaming. Multi-sample comparisons show field and byte variation, navigate to the correct bytes and export JSON reports.
 - Added protocol and conversation grouping, navigation to matching frames, BPF preflight, token-aware display-filter completion and two-pass TShark context inspection.
 - Added configurable workspace limits and a spool that moves original frames to temporary storage. The desktop reads frame details on selection and streams session imports and exports.
+- Retained supported PCAPNG comments, interface identities and packet options through inspection, SQLite sessions and export. Added searchable capture comments, opt-in export of workspace notes, and validation of recorded Ethernet frame checksums. Classic PCAP metadata loss now requires explicit consent.
 - Added editing for existing rule predicates, groups and priorities. The condition dialog offers operators based on the selected value type.
 - Added a headless CLI and replaced legacy template slice and layout evaluation with bounded parsing. Classic serialized callbacks are skipped with a warning. Import original Python source to retain it.
 - Replaced shared classic packet buffers and fixed masked writes. Classic packet offsets are now relative to the frame supplied by the caller. Classic capture template generation uses the built-in physical decoder and optional TShark display filtering.
