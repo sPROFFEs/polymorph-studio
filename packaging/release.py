@@ -113,6 +113,27 @@ def record_build(archive: Path, directory: Path, commit: str) -> None:
     )
 
 
+def release_notes(changelog: str, package_version: str, *, desktop: bool = False) -> str:
+    heading = f"## {package_version}"
+    changes = []
+    selected = False
+    for line in changelog.splitlines():
+        if line.startswith("## "):
+            if selected:
+                break
+            selected = line == heading or line.startswith(heading + " ")
+        elif selected:
+            changes.append(line)
+    summary = "\n".join(changes).strip()
+    downloads = (
+        "Install the wheel with the `gui` extra using Python 3.11–3.13, or download the source archive. "
+        "Use `SHA256SUMS.txt` to verify the downloads."
+    )
+    if desktop:
+        downloads += " Windows and Linux desktop archives include the runtime."
+    return "\n\n".join(part for part in (summary, "## Downloads", downloads) if part) + "\n"
+
+
 def prepare(
     input_dir: Path, output_dir: Path, commit: str, directory: Path, *, desktop: bool = False
 ) -> None:
@@ -146,6 +167,10 @@ def prepare(
     (output_dir / "native-builds.json").write_text(
         json.dumps({**identity, "builds": reports}, indent=2) + "\n",
         encoding="utf-8",
+    )
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    (output_dir / "release-notes.md").write_text(
+        release_notes(changelog, version(), desktop=desktop), encoding="utf-8"
     )
 
 
@@ -222,6 +247,8 @@ def publish(directory: Path, plan: Path, tag: str, repository: str, commit: str)
             "--verify-tag",
             "--draft",
             "--generate-notes",
+            "--notes-file",
+            str(plan / "release-notes.md"),
             "--title",
             title,
         )

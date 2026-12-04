@@ -58,6 +58,15 @@ def test_release_validates_version_commit_and_archive_digests(tmp_path):
         release["verify"](archives, plan, COMMIT)
 
 
+def test_release_notes_use_exact_version_and_verified_download_types():
+    changelog = "# Changelog\n\n## 2.2.01\n\nOther\n\n## 2.2.0 — Desktop\n\nThis version\n\n## 2.1.0\nPrevious"
+    notes = release["release_notes"](changelog, "2.2.0")
+    assert "This version" in notes and "Other" not in notes and "Previous" not in notes
+    assert "SHA256SUMS.txt" in notes and "desktop archives" not in notes
+    desktop = release["release_notes"](changelog, "2.2.0", desktop=True)
+    assert "Windows and Linux desktop archives" in desktop
+
+
 @pytest.mark.parametrize("desktop", [False, True])
 def test_release_publishes_only_after_github_reports_matching_assets(
     tmp_path, monkeypatch, desktop
@@ -80,6 +89,7 @@ def test_release_publishes_only_after_github_reports_matching_assets(
             return subprocess.CompletedProcess(args, 0 if state["exists"] else 1, output)
         if command == ("release", "create"):
             assert "--draft" in args and "--verify-tag" in args and "--generate-notes" in args
+            assert args[args.index("--notes-file") + 1] == str(plan / "release-notes.md")
             state.update(exists=True, draft=True)
         if command == ("release", "upload"):
             assert "--clobber" not in args and state["draft"]
