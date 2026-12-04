@@ -1577,14 +1577,6 @@
             <translation>Primeros 32768 bytes del flujo</translation>
         </message>
         <message>
-            <source>Clear the packet filter to inspect this stream frame.</source>
-            <translation>Quita el filtro para inspeccionar esta trama del flujo.</translation>
-        </message>
-        <message>
-            <source>The working copy differs in this range. The TCP preview uses original bytes.</source>
-            <translation>La copia de trabajo difiere en este tramo. La vista TCP usa los bytes originales.</translation>
-        </message>
-        <message>
             <source>Local HTTP Audit</source>
             <translation>Auditoría HTTP local</translation>
         </message>
@@ -1619,6 +1611,30 @@
         <message>
             <source>The current packet filters hide all audit candidates.</source>
             <translation>Los filtros de paquetes actuales ocultan todas las tramas candidatas.</translation>
+        </message>
+        <message>
+            <source>Neighbor Audit</source>
+            <translation>Auditoría de vecinos</translation>
+        </message>
+        <message>
+            <source>Audit observed MAC claims in the capture</source>
+            <translation>Auditar las asociaciones MAC observadas en la captura</translation>
+        </message>
+        <message>
+            <source>Analyzing address claims…</source>
+            <translation>Analizando las asociaciones anunciadas…</translation>
+        </message>
+        <message>
+            <source>Export neighbor audit…</source>
+            <translation>Exportar auditoría de vecinos…</translation>
+        </message>
+        <message>
+            <source>Clear the packet filter to inspect this evidence frame.</source>
+            <translation>Quita el filtro para inspeccionar esta trama de evidencia.</translation>
+        </message>
+        <message>
+            <source>The working copy differs in this range. This evidence uses original bytes.</source>
+            <translation>La copia de trabajo difiere en este rango. La evidencia utiliza los bytes originales.</translation>
         </message>
     </context>
     <context>
@@ -2086,6 +2102,141 @@
         <message>
             <source>Both TCP connections</source>
             <translation>Ambas conexiones TCP</translation>
+        </message>
+    </context>
+    <context>
+        <name>NeighborAuditPanel</name>
+        <message>
+            <source>Analyze capture</source>
+            <translation>Analizar captura</translation>
+        </message>
+        <message>
+            <source>Scan the current capture for ARP and NDP address claims</source>
+            <translation>Buscar asociaciones anunciadas por ARP y NDP en la captura</translation>
+        </message>
+        <message>
+            <source>Open evidence frame</source>
+            <translation>Abrir trama de evidencia</translation>
+        </message>
+        <message>
+            <source>Select the frame and highlight its advertised MAC bytes</source>
+            <translation>Seleccionar la trama y resaltar los bytes de la MAC anunciada</translation>
+        </message>
+        <message>
+            <source>Open earlier evidence</source>
+            <translation>Abrir evidencia anterior</translation>
+        </message>
+        <message>
+            <source>Inspect the earlier frame used for comparison</source>
+            <translation>Inspeccionar la trama anterior usada para comparar</translation>
+        </message>
+        <message>
+            <source>Export neighbor audit…</source>
+            <translation>Exportar auditoría de vecinos…</translation>
+        </message>
+        <message>
+            <source>Save observed addresses and frame references as JSON</source>
+            <translation>Guardar las direcciones observadas y las tramas de referencia en JSON</translation>
+        </message>
+        <message>
+            <source>Neighbor bindings</source>
+            <translation>Asociaciones de vecinos</translation>
+        </message>
+        <message>
+            <source>IP address</source>
+            <translation>Dirección IP</translation>
+        </message>
+        <message>
+            <source>Advertised MAC</source>
+            <translation>MAC anunciada</translation>
+        </message>
+        <message>
+            <source>Protocol</source>
+            <translation>Protocolo</translation>
+        </message>
+        <message>
+            <source>Capture interface</source>
+            <translation>Interfaz de captura</translation>
+        </message>
+        <message>
+            <source>VLAN stack</source>
+            <translation>Pila VLAN</translation>
+        </message>
+        <message>
+            <source>Observations</source>
+            <translation>Observaciones</translation>
+        </message>
+        <message>
+            <source>First frame</source>
+            <translation>Primera trama</translation>
+        </message>
+        <message>
+            <source>Last frame</source>
+            <translation>Última trama</translation>
+        </message>
+        <message>
+            <source>Neighbor findings</source>
+            <translation>Hallazgos de vecinos</translation>
+        </message>
+        <message>
+            <source>Finding</source>
+            <translation>Hallazgo</translation>
+        </message>
+        <message>
+            <source>Comparison MAC</source>
+            <translation>MAC de comparación</translation>
+        </message>
+        <message>
+            <source>Evidence frame</source>
+            <translation>Trama de evidencia</translation>
+        </message>
+        <message>
+            <source>Earlier frame</source>
+            <translation>Trama anterior</translation>
+        </message>
+        <message>
+            <source>Address claims</source>
+            <translation>Asociaciones anunciadas</translation>
+        </message>
+        <message>
+            <source>Findings</source>
+            <translation>Hallazgos</translation>
+        </message>
+        <message>
+            <source>Open a capture to inspect observed network identities.</source>
+            <translation>Abre una captura para inspeccionar las identidades de red observadas.</translation>
+        </message>
+        <message>
+            <source>%1 observations · %2 distinct claims · %3 findings</source>
+            <translation>%1 observaciones · %2 asociaciones distintas · %3 hallazgos</translation>
+        </message>
+        <message>
+            <source>%1 findings were omitted at the report limit.</source>
+            <translation>Se omitieron %1 hallazgos al alcanzar el límite del informe.</translation>
+        </message>
+        <message>
+            <source>Analysis stopped at the frame limit.</source>
+            <translation>El análisis se detuvo al alcanzar el límite de tramas.</translation>
+        </message>
+        <message>
+            <source>No supported ARP or NDP address claims were observed.</source>
+            <translation>No se observaron asociaciones ARP o NDP compatibles.</translation>
+        </message>
+        <message>
+            <source>Unspecified interface</source>
+            <translation>Interfaz sin especificar</translation>
+        </message>
+        <message>
+            <source>Untagged</source>
+            <translation>Sin etiqueta</translation>
+        </message>
+        <message>
+            <source>Ethernet source differs</source>
+            <translation>Origen Ethernet distinto</translation>
+        </message>
+        <message>
+            <source>Multiple MAC claims</source>
+            <translation>Varias MAC para una IP</translation>
         </message>
     </context>
 </TS>

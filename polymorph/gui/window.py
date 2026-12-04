@@ -62,6 +62,7 @@ from polymorph.core.editing import WorkingCopy
 from polymorph.core.files import atomic_path
 from polymorph.core.frames import Field, Span
 from polymorph.core.functions import run_source
+from polymorph.core.neighbor_audit import audit_neighbors, export_neighbor_audit
 from polymorph.core.rules import compile_rules, field_values
 from polymorph.core.sample_layout import (
     MAX_SAMPLE_BYTES,
@@ -91,6 +92,7 @@ from polymorph.gui.http_audit import HttpAuditPanel
 from polymorph.gui.icons import toolbar_icon
 from polymorph.gui.inspectors import BytesPanel, FieldEditor, PacketTree, compact_table
 from polymorph.gui.models import HEADERS, SORT, PacketModel
+from polymorph.gui.neighbor_audit import NeighborAuditPanel
 from polymorph.gui.protocol_samples import ProtocolSamplesPanel
 from polymorph.gui.statistics import StatisticsPanel
 from polymorph.gui.tcp_stream import StreamPanel
@@ -149,7 +151,7 @@ class Window(QMainWindow):
         self.protocol_definition = None
         self.protocol_navigation = None
         self.protocol_request_id = 0
-        self.stream_navigation = None
+        self.evidence_navigation = None
         self.workspace_limits = self.preferences_limits()
         self.capture = None
         self.capture_setup = None
@@ -338,12 +340,16 @@ class Window(QMainWindow):
         self.statistics_panel.filter_requested.connect(self.filter_statistics)
         self.statistics_panel.export_requested.connect(self.save_statistics)
         self.stream_panel = StreamPanel()
-        self.stream_panel.inspect_requested.connect(self.inspect_stream_frame)
+        self.stream_panel.inspect_requested.connect(self.inspect_frame_evidence)
         self.http_audit = HttpAuditPanel()
         self.http_audit.start_requested.connect(self.start_http_audit)
         self.http_audit.export_requested.connect(self.save_http_audit)
         self.http_audit.help_requested.connect(lambda: self.show_help("http-audit"))
         self.http_audit.packets_requested.connect(self.find_http_audit_packets)
+        self.neighbor_audit = NeighborAuditPanel()
+        self.neighbor_audit.refresh_requested.connect(self.scan_neighbors)
+        self.neighbor_audit.inspect_requested.connect(self.inspect_frame_evidence)
+        self.neighbor_audit.export_requested.connect(self.save_neighbor_audit)
         self.protocol = DefinitionPanel("protocol")
         self.protocol.run_requested.connect(self.test_template)
         self.protocol.changed.connect(self.protocol_changed)
@@ -364,6 +370,7 @@ class Window(QMainWindow):
             (self.tr("Capture Statistics"), "conversations", self.statistics_panel),
             (self.tr("TCP Stream"), "tcp_stream", self.stream_panel),
             (self.tr("Local HTTP Audit"), "http_audit", self.http_audit),
+            (self.tr("Neighbor Audit"), "neighbor_audit", self.neighbor_audit),
             (self.tr("Protocol Builder"), "protocol", self.protocol),
             (self.tr("Protocol Samples"), "protocol_samples", self.protocol_samples),
             (self.tr("Rule Builder"), "rules", self.rules),
@@ -518,6 +525,8 @@ class Window(QMainWindow):
         )
         self.stream_action = action("analyze", self.tr("Follow TCP Direction…"), self.follow_tcp)
         self.flow_action = action("analyze", self.tr("Endpoints and Conversations"), self.flows)
+        self.neighbor_action = action("analyze", self.tr("Neighbor Audit"), self.scan_neighbors)
+        self.neighbor_action.setToolTip(self.tr("Audit observed MAC claims in the capture"))
         self.export_flow_action = action(
             "analyze", self.tr("Export Conversation Statistics…"), self.save_flows
         )
@@ -653,6 +662,12 @@ class Window(QMainWindow):
             and "template-export" not in self.pending_jobs
         )
         self.flow_action.setEnabled(count and "flows" not in self.pending_jobs)
+        can_scan_neighbors = bool(count) and "neighbor-audit" not in self.pending_jobs
+        self.neighbor_action.setEnabled(can_scan_neighbors)
+        self.neighbor_audit.refresh.setEnabled(can_scan_neighbors)
+        self.neighbor_audit.export.setEnabled(
+            self.neighbor_audit.report is not None and "neighbor-export" not in self.pending_jobs
+        )
         self.export_flow_action.setEnabled(bool(self.last_flows) and "csv" not in self.pending_jobs)
         self.statistics_panel.export.setEnabled(
             self.statistics_panel.report is not None
@@ -756,13 +771,14 @@ class Window(QMainWindow):
         rows, metadata, path = workspace.rows, workspace.metadata, workspace.path
         self.workspace_revision += 1
         self.reset_protocol_samples()
-        self.stream_navigation = None
+        self.evidence_navigation = None
         self.stream_panel.set_stream(None)
         self.workspace_limits = workspace.limits
         self.current = None
         self.copies.clear()
         self.last_flows = ()
         self.statistics_panel.set_report(None)
+        self.neighbor_audit.set_report(None)
         self.original_size = sum(row.entry.frame.captured_length for row in rows)
         self.working_size = sum(len(row.entry.working or b"") for row in rows)
         self.analysis.set_views({})
@@ -1288,8 +1304,8 @@ class Window(QMainWindow):
         if self.protocol_navigation is not None and self.protocol_navigation[1] is not reference:
             self.protocol_navigation = None
             self.protocol_request_id += 1
-        if self.stream_navigation is not None and self.stream_navigation[0] is not reference:
-            self.stream_navigation = None
+        if self.evidence_navigation is not None and self.evidence_navigation[0] is not reference:
+            self.evidence_navigation = None
         self.requested_frame = reference
         self.selected_frame = None
         self.active_field = None
@@ -1333,7 +1349,7 @@ class Window(QMainWindow):
             self.tree.set_fields(self.current_fields, self.working)
             self.bytes.reset(self.working)
             self.field_editor.set_field(None, self.working)
-            self.highlight_stream_source()
+            self.highlight_frame_evidence()
 
         self.work("selection", read, show)
 
@@ -1506,6 +1522,46 @@ class Window(QMainWindow):
 
         self.work("flows", calculate, show)
 
+    def scan_neighbors(self):
+        revision = self.workspace_revision
+        candidates = tuple(
+            row.entry.frame
+            for row in self.model.rows
+            if row.entry.frame.link_type == 1 and row.summary.protocol in ("ARP", "ICMPv6")
+        )
+
+        def find():
+            return audit_neighbors(frame.load() for frame in candidates)
+
+        def show(report):
+            if revision != self.workspace_revision:
+                return
+            self.neighbor_audit.set_report(report)
+            self.reveal("neighbor_audit")
+            self.statusBar().clearMessage()
+
+        if self.work("neighbor-audit", find, show):
+            self.statusBar().showMessage(self.tr("Analyzing address claims…"), 5000)
+
+    def save_neighbor_audit(self):
+        report = self.neighbor_audit.report
+        if report is None or "neighbor-export" in self.pending_jobs:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self, self.tr("Export neighbor audit…"), "neighbor-audit.json", "JSON (*.json)"
+        )
+        if not filename:
+            return
+        path = Path(filename)
+        if not path.suffix:
+            path = path.with_suffix(".json")
+
+        def write():
+            export_neighbor_audit(path, report)
+            return str(path)
+
+        self.work("neighbor-export", write, lambda name: self.statusBar().showMessage(name, 5000))
+
     def save_statistics(self):
         report = self.statistics_panel.report
         if report is None or "statistics-export" in self.pending_jobs:
@@ -1625,7 +1681,7 @@ class Window(QMainWindow):
 
         self.work("stream", calculate, show)
 
-    def inspect_stream_frame(self, number, span):
+    def inspect_frame_evidence(self, number, span):
         for row, item in enumerate(self.model.rows):
             if item.entry.frame.number == number:
                 break
@@ -1634,21 +1690,21 @@ class Window(QMainWindow):
         index = self.proxy.mapFromSource(self.model.index(row, 0))
         if not index.isValid():
             self.statusBar().showMessage(
-                self.tr("Clear the packet filter to inspect this stream frame."), 5000
+                self.tr("Clear the packet filter to inspect this evidence frame."), 5000
             )
             return
-        self.stream_navigation = (item.entry.frame, span)
+        self.evidence_navigation = (item.entry.frame, span)
         self.packets.setCurrentIndex(index)
         self.packets.scrollTo(index)
-        self.highlight_stream_source()
+        self.highlight_frame_evidence()
 
-    def highlight_stream_source(self):
-        if self.stream_navigation is None:
+    def highlight_frame_evidence(self):
+        if self.evidence_navigation is None:
             return
-        reference, span = self.stream_navigation
+        reference, span = self.evidence_navigation
         if reference is not self.selected_frame:
             return
-        self.stream_navigation = None
+        self.evidence_navigation = None
         self.hex_dock.show()
         self.hex_dock.raise_()
         self.byte_changed(span.start)
@@ -1656,7 +1712,7 @@ class Window(QMainWindow):
         if span.read(self.working.data) != span.read(self.working.original):
             self.statusBar().showMessage(
                 self.tr(
-                    "The working copy differs in this range. The TCP preview uses original bytes."
+                    "The working copy differs in this range. This evidence uses original bytes."
                 ),
                 5000,
             )
@@ -2232,6 +2288,8 @@ class Window(QMainWindow):
         focus = QApplication.focusWidget()
         if focus is not None and self.http_audit.isAncestorOf(focus):
             self.show_help("http-audit")
+        elif focus is not None and self.neighbor_audit.isAncestorOf(focus):
+            self.show_help("neighbor-audit")
         else:
             self.show_help(self.active_field.name if self.active_field else "")
 
@@ -2292,7 +2350,7 @@ class Window(QMainWindow):
             event.ignore()
             QTimer.singleShot(200, self.close)
             return
-        if {"save", "autosave", "export", "audit-export"} & self.pending_jobs:
+        if {"save", "autosave", "export", "audit-export", "neighbor-export"} & self.pending_jobs:
             self.statusBar().showMessage(self.tr("Waiting for the current write to finish."))
             event.ignore()
             QTimer.singleShot(200, self.close)

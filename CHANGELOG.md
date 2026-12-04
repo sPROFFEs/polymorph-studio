@@ -9,6 +9,7 @@
 - Added sortable endpoint and protocol statistics, an interactive packet and wire-byte timeline, and JSON statistics export. TCP previews now link captured payload ranges back to physical frame bytes.
 - Added authenticated HTTP/1.1 audit of explicitly configured clients and a fixed loopback service. The desktop shows bounded exchange history, optional memory-only body previews and redacted export, with cancellation of in-flight exchanges.
 - Linked HTTP audit exchanges to candidate TCP frames using observed socket endpoints and capture timestamps. Added a manual release verification run and checksum validation before draft publication.
+- Added passive Ethernet neighbor auditing for ARP and IPv6 NDP, capture-scoped MAC claim findings, original frame evidence, and headless JSON export.
 - Enabled tagged releases of the verified Python wheel and source distribution with SHA-256 checksums. Approved desktop archives can be attached to the same release.
 - Added configurable workspace limits and a spool that moves original frames to temporary storage. The desktop reads frame details on selection and streams session imports and exports.
 - Retained supported PCAPNG comments, interface identities and packet options through inspection, SQLite sessions and export. Added searchable capture comments, opt-in export of workspace notes, and validation of recorded Ethernet frame checksums. Classic PCAP metadata loss now requires explicit consent.

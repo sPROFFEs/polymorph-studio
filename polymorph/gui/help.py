@@ -251,6 +251,13 @@ PROTOCOLS["vlan"] = (
 )
 
 GLOSSARY = {
+    "neighbor-audit": (
+        "Neighbor Audit",
+        "Open a capture and choose Analyze → Neighbor Audit to inspect observed Ethernet ARP "
+        "messages and IPv6 Neighbor Advertisements. Compare multiple MAC claims within the same "
+        "capture interface and VLAN stack. A difference can also reflect failover, reassignment "
+        "or proxying. Open the corresponding evidence frame to inspect the advertised MAC bytes.",
+    ),
     "http-audit": (
         "Local HTTP audit",
         "Configure the port of your own HTTP/1.1 service on 127.0.0.1. Start the session and set "

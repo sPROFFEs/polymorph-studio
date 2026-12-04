@@ -38,6 +38,10 @@ Frame.data is immutable. Span.start is zero-based and Span.end is exclusive. A m
 
 Live audit records can include the client and service `AuditConnection` objects. `correlate_audit_packets(packets, connections)` in `polymorph.core.audit_correlation` accepts frame number, capture timestamp and decoded flow key triples. The result is a set of candidate original frame numbers based on endpoint and time agreement. Redacted audit reports omit socket endpoints. [Correlation behavior](http-audit.md#find-the-captured-tcp-packets)
 
+## Passive neighbor audit
+
+`audit_neighbors(frames)` in `polymorph.core.neighbor_audit` consumes original frames in capture order. It returns explicit Ethernet ARP and IPv6 NDP address claims grouped by capture source and ordered VLAN stack, plus findings with physical evidence spans. `export_neighbor_audit(path, report)` writes version 1 JSON atomically. Each binding and finding uses a zero-based index into the shared `scopes` array. [Evidence scope](network-audit.md#evidence-scope)
+
 ## Protocol definitions
 
 ProtocolTemplate.from_json(source) validates a version 1 document. Its apply(data) method resolves the field spans and values for a particular buffer. An expression may reference earlier uint fields and use signed constants, parentheses, addition, subtraction, multiplication, integer division and remainder. Fields accept uint, bytes, hex, text, ipv4, ipv6 and mac. The endian property is big or little. Numeric masks can use decimal or a hex string. Enum keys are decimal integers.

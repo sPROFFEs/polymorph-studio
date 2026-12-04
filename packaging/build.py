@@ -119,6 +119,7 @@ def build() -> None:
         "CHANGELOG.md",
         "docs/api.md",
         "docs/http-audit.md",
+        "docs/network-audit.md",
         "docs/releases.md",
         "docs/images/workspace.png",
         "docs/images/conversations.png",
@@ -126,6 +127,7 @@ def build() -> None:
         "docs/images/capture-provenance.png",
         "docs/images/traffic-timeline.png",
         "docs/images/local-http-audit.png",
+        "docs/images/neighbor-audit.png",
         "packaging/THIRD_PARTY.md",
     ):
         destination = package / file

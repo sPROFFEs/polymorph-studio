@@ -1,5 +1,7 @@
 """Sortable report tables backed by existing analysis records."""
 
+from html import escape
+
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QTableView
 
@@ -53,7 +55,10 @@ class ReportModel(QAbstractTableModel):
             Qt.ItemDataRole.ToolTipRole,
             Qt.ItemDataRole.UserRole,
         ):
-            return self.render(self.rows[index.row()])[index.column()]
+            value = self.render(self.rows[index.row()])[index.column()]
+            if role == Qt.ItemDataRole.ToolTipRole and isinstance(value, str):
+                return f"<qt>{escape(value)}</qt>"
+            return value
         if role == Qt.ItemDataRole.TextAlignmentRole:
             value = self.render(self.rows[index.row()])[index.column()]
             if isinstance(value, (int, float)):

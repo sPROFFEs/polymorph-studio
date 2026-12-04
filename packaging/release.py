@@ -73,6 +73,7 @@ def check_packages(directory: Path) -> None:
             f"{stem}/LICENSE",
             f"{stem}/pyproject.toml",
             f"{stem}/polymorph/gui/es.ts",
+            f"{stem}/docs/network-audit.md",
             f"{stem}/docs/releases.md",
             f"{stem}/packaging/constraints.txt",
         }

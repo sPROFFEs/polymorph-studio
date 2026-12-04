@@ -29,6 +29,7 @@ def build_plan(tmp_path, *, desktop=False):
             "LICENSE",
             "pyproject.toml",
             "polymorph/gui/es.ts",
+            "docs/network-audit.md",
             "docs/releases.md",
             "packaging/constraints.txt",
         ):

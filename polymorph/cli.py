@@ -11,6 +11,11 @@ from polymorph.backends.capture import export_capture, read_capture
 from polymorph.backends.wireshark import display_matches
 from polymorph.core.decode import decode
 from polymorph.core.diagnostics import diagnostics
+from polymorph.core.neighbor_audit import (
+    audit_neighbors,
+    export_neighbor_audit,
+    write_neighbor_audit,
+)
 from polymorph.core.templates import from_fields
 
 
@@ -33,6 +38,9 @@ def main() -> int:
     template = commands.add_parser("template", help="Generate a protocol definition from a frame")
     template.add_argument("capture", type=Path)
     template.add_argument("--number", type=int, default=1)
+    neighbors = commands.add_parser("neighbors", help="Audit observed ARP and NDP address claims")
+    neighbors.add_argument("capture", type=Path)
+    neighbors.add_argument("-o", "--output", type=Path)
     commands.add_parser("doctor", help="Print a redacted diagnostic report")
     commands.add_parser(
         "legacy", help="Launch the classic offline console (requires the legacy extra)"
@@ -58,6 +66,14 @@ def main() -> int:
             if frame is None:
                 raise ValueError(f"Frame {args.number} is not in the capture")
             print(from_fields(f"Packet {frame.number}", decode(frame).fields))
+        elif args.command == "neighbors":
+            if args.output is not None and args.output.resolve() == args.capture.resolve():
+                raise ValueError("Choose a report path different from the original capture")
+            report = audit_neighbors(read_capture(args.capture))
+            if args.output is None:
+                write_neighbor_audit(sys.stdout, report)
+            else:
+                export_neighbor_audit(args.output, report)
         else:
             if args.limit < 1:
                 raise ValueError("Limit must be positive")
