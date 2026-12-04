@@ -1,5 +1,7 @@
 import io
+import sqlite3
 import struct
+from contextlib import closing
 from dataclasses import replace
 from zlib import crc32
 
@@ -140,6 +142,27 @@ def test_metadata_survives_session_and_workspace(tmp_path, frames):
     modified = next(capture_export_frames([workspace.rows[0].entry], working=True))
     assert modified.data == working and modified.capture.flags == 0x81
     assert workspace.rows[0].entry.frame.capture.comments == ("original comment",)
+
+
+def test_session_shares_equal_provenance_from_distinct_rows(tmp_path, frames):
+    raw = _section("<", b"Original section") + _interface("<")
+    raw += _packet("<", 0, frames[0].data) * 2
+    originals = tuple(read_stream(io.BytesIO(raw)))
+    project = tmp_path / "duplicate-provenance.polymorph"
+    save_session(project, (Entry(frame) for frame in originals), {})
+    with closing(sqlite3.connect(project)) as connection, connection:
+        connection.execute(
+            "INSERT INTO capture_sections SELECT 2,source_index,comments FROM capture_sections"
+        )
+        connection.execute(
+            "INSERT INTO capture_interfaces "
+            "SELECT 2,2,source_index,snap_length,description,comments,fcs_bits FROM capture_interfaces"
+        )
+        connection.execute("UPDATE frames SET capture_interface=2 WHERE number=2")
+
+    first, second = (entry.frame for entry in load_session(project).entries)
+    assert (first, second) == originals
+    assert first.capture.interface is second.capture.interface
 
 
 def test_ethernet_fcs_mapping_and_checksum(tmp_path, frames):

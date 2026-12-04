@@ -84,15 +84,18 @@ def test_desktop_capture_comments_and_optional_note_export(tmp_path, frames, mon
     drain(app, lambda: window.selected_frame is not None)
     assert window.current_fields[0].name == "capture.metadata"
     assert any(field.value == "imported diagnosis" for field in window.current_fields[0].children)
+    assert not window.tree.isExpanded(window.tree.model().index(0, 0))
 
     window.filter_entry.setEditText("imported diagnosis")
     window.apply_filter()
     drain(app, lambda: "filter" not in window.pending_jobs)
     assert window.proxy.rowCount() == 1
     window.clear_filter()
+    window.tree.expand(window.tree.model().index(0, 0))
     window.annotate(0, replace(window.model.rows[0].entry, comment="local note"))
     window.annotate(1, replace(window.model.rows[1].entry, comment="local note without timestamp"))
     assert any(field.value == "local note" for field in window.current_fields[0].children)
+    assert window.tree.isExpanded(window.tree.model().index(0, 0))
 
     target = tmp_path / "export.pcapng"
     monkeypatch.setattr(

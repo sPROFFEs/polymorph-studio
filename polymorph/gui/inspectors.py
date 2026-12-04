@@ -63,6 +63,14 @@ class PacketTree(QTreeView):
         self.set_fields((), self.working)
 
     def set_fields(self, fields, working) -> None:
+        previous = self.item_model.index(0, 0)
+        provenance = previous.data(ROLE)
+        expand_provenance = (
+            self.working is working
+            and isinstance(provenance, Field)
+            and provenance.name == "capture.metadata"
+            and self.isExpanded(previous)
+        )
         self.working = working
         self.byte_indexes.clear()
         self.field_indexes.clear()
@@ -77,6 +85,8 @@ class PacketTree(QTreeView):
         self.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.add_fields(fields, self.item_model.invisibleRootItem(), 0)
         self.expandToDepth(0)
+        if fields and fields[0].name == "capture.metadata":
+            self.setExpanded(self.item_model.index(0, 0), expand_provenance)
 
     def add_fields(self, fields, parent, depth) -> None:
         for field in fields:

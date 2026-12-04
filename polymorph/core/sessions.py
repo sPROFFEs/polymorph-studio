@@ -270,6 +270,8 @@ class _CaptureReader:
         self.connection = connection
         self.sections: dict[int, CaptureSection] = {}
         self.interfaces: dict[int, CaptureInterface] = {}
+        self.section_values: dict[CaptureSection, CaptureSection] = {}
+        self.interface_values: dict[CaptureInterface, CaptureInterface] = {}
         self.budget = CaptureMetadataBudget()
 
     def section(self, key: int | None) -> CaptureSection | None:
@@ -281,7 +283,8 @@ class _CaptureReader:
             ).fetchone()
             if row is None:
                 raise ValueError("Unknown capture section in session")
-            self.sections[key] = CaptureSection(row[0], _capture_comments(json.loads(row[1])))
+            section = CaptureSection(row[0], _capture_comments(json.loads(row[1])))
+            self.sections[key] = self.section_values.setdefault(section, section)
         return self.sections[key]
 
     def interface(self, key: int | None) -> CaptureInterface | None:
@@ -296,7 +299,7 @@ class _CaptureReader:
             if row is None:
                 raise ValueError("Unknown capture interface in session")
             section, index, snap, description, comments, fcs = row
-            self.interfaces[key] = CaptureInterface(
+            interface = CaptureInterface(
                 snap,
                 self.section(_optional_integer(section)),
                 index,
@@ -304,6 +307,8 @@ class _CaptureReader:
                 _capture_comments(json.loads(comments)),
                 fcs,
             )
+            # Imported projects can reference equal metadata through distinct rows.
+            self.interfaces[key] = self.interface_values.setdefault(interface, interface)
         return self.interfaces[key]
 
     def record(self, name: str, key: object, encoded: str | None) -> CaptureMetadata:

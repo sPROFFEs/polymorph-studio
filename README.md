@@ -6,6 +6,8 @@ Polymorph Studio is a Qt Widgets desktop workbench for inspecting packet capture
 
 Screenshot from the running desktop application on Linux. It shows an imported PCAPNG built from the synthetic regression fixture. The app opens with an empty workspace. The same fixture demonstrates the [conversation table](docs/images/conversations.png) and [protocol sample comparison](docs/images/protocol-samples.png).
 
+The capture provenance view shows the source interface, a packet comment from the capture file and a note added in the workspace. [Capture provenance screenshot](docs/images/capture-provenance.png)
+
 ## What you can do
 
 - Open PCAP and PCAPNG without elevated privileges. Inspect an immutable frame and its byte ranges, including Ethernet, VLAN, ARP, Linux cooked, loopback and raw IP layouts plus common IPv4/IPv6 transport headers.
