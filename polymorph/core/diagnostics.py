@@ -16,7 +16,8 @@ def diagnostics() -> dict[str, object]:
         "Polymorph": __version__,
         "Python": platform.python_version(),
         "System": f"{platform.system()} {platform.machine()}",
-        "Active interception": "Unavailable",
+        "Transparent interception": "Unavailable",
+        "Local HTTP audit": "Authenticated IPv4 loopback reverse proxy",
     }
     if hasattr(os, "geteuid"):
         result["Elevated"] = os.geteuid() == 0
@@ -27,7 +28,14 @@ def diagnostics() -> dict[str, object]:
             result["Elevated"] = bool(ctypes.windll.shell32.IsUserAnAdmin())
         except OSError:
             result["Elevated"] = "Could not determine"
-    for package in ("PySide6-Essentials", "scapy", "construct", "NetfilterQueue", "pydivert"):
+    for package in (
+        "PySide6-Essentials",
+        "h11",
+        "scapy",
+        "construct",
+        "NetfilterQueue",
+        "pydivert",
+    ):
         try:
             result[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:

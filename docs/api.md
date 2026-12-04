@@ -32,6 +32,10 @@ Frame.data is immutable. Span.start is zero-based and Span.end is exclusive. A m
 
 `tcp_stream(frames, source, destination)` in `polymorph.core.analysis` returns the observed payload chunks for one TCP direction. The default preview holds up to 1 MiB of payload. A `StreamContribution` identifies the observed stream offset, the source frame number, the physical `Span`, and the index of the output chunk. Contributions cover the emitted bytes. Retransmitted and conflicting bytes are tracked as overlap counts and only contribute new ranges when they extend the preview. The preview rejects an ambiguous sequence window and distinct visible SYN sequence numbers for the same direction. Packets without a visible handshake can still mix distinct connections with reused endpoints.
 
+## Local HTTP audit
+
+`LocalHttpAudit(AuditConfig(target_port))` in `polymorph.backends.http_audit` creates a single-use audit session. Run `run()` in a worker and read `state().port` when the listener is ready. A configured local client authenticates with the session's `token` in the `X-Polymorph-Audit-Token` header. `drain()` reads bounded batches of exchange records. `stop()` requests cancellation from another thread. Wait for the worker to exit before discarding the session. `export_audit_report(path, records)` writes version 1 JSON atomically with redacted metadata. [Scope and protocol bounds](http-audit.md)
+
 ## Protocol definitions
 
 ProtocolTemplate.from_json(source) validates a version 1 document. Its apply(data) method resolves the field spans and values for a particular buffer. An expression may reference earlier uint fields and use signed constants, parentheses, addition, subtraction, multiplication, integer division and remainder. Fields accept uint, bytes, hex, text, ipv4, ipv6 and mac. The endian property is big or little. Numeric masks can use decimal or a hex string. Enum keys are decimal integers.

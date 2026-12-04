@@ -15,6 +15,7 @@ The traffic timeline shows a selected interval and its matching packets from a s
 - Open PCAP and PCAPNG without elevated privileges. Inspect an immutable frame and its byte ranges, including Ethernet, VLAN, ARP, Linux cooked, loopback and raw IP layouts plus common IPv4/IPv6 transport headers.
 - Inspect imported packet comments, capture interface provenance, drop counts and recorded FCS information. Search packet comments alongside workspace notes. PCAPNG export and SQLite sessions retain supported provenance.
 - Search captured bytes by text, hex or field. With TShark, apply Wireshark display expressions, complete field names inside an expression and request either frame-level dissection or a two-pass dissection using the capture context. Configure and validate per-interface BPF separately when capturing passively with dumpcap.
+- Audit traffic in line from a deliberately configured HTTP/1.1 client. Polymorph forwards requests to a fixed local service and shows exchange metadata, optional in-memory body previews and a redacted export. [Local HTTP audit guide](docs/http-audit.md)
 - Edit bytes or typed fields in a fixed-size working copy. Compare edits, undo or restore changes, and validate selected network and transport checksums. Export originals or a new capture containing working copies.
 - Generate protocol definitions from selected frames, import classic layout JSON, and edit or reorder layers and fields visually. Compare dynamic layouts across samples, review constant, changed or missing byte ranges, jump to a field in a chosen frame, and export the comparison as JSON.
 - Edit and simulate grouped classification rules with type-aware operators. Inspect payload encodings and group frames by protocol or conversation.
@@ -40,6 +41,7 @@ On Linux, Qt needs your graphical environment's display libraries. On Debian and
 | Offline PCAP/PCAPNG and built-in dissection | Available after installing the GUI extra |
 | Wireshark display filters and extended dissection | Wireshark's tshark on PATH or in its standard Windows installation |
 | Live passive capture | Wireshark's dumpcap plus permission to open the interface. On Windows use a supported, separately installed Npcap driver. Linux administrators can configure the distro's dumpcap permissions for selected users. Launch Polymorph Studio as a regular user. |
+| Local HTTP audit | An HTTP/1.1 client and your service on IPv4 loopback. The app supplies the audit listener and session token. |
 | Classic terminal | Install the legacy extra, then run **polymorph legacy** |
 
 See the [Wireshark downloads](https://www.wireshark.org/download.html), [Wireshark capture privilege documentation](https://gitlab.com/wireshark/wireshark/-/wikis/CaptureSetup/CapturePrivileges) and [Npcap guide](https://npcap.com/guide/).
@@ -75,7 +77,9 @@ PCAPNG export preserves frame bytes, wire lengths, timestamps at nanosecond prec
 
 Frame-level TShark details use the selected frame alone and map fields when the physical bytes can be verified. **Analyze → Dissect Selected Frame in Capture Context** uses a two-pass capture snapshot and displays dissector-dependent reassembly details. Context fields are read-only and have no byte mapping.
 
-Capture Statistics counts original wire bytes from the frames in the workspace snapshot. The table uses the addresses and highest protocol decoded by the built-in decoder. The timeline groups timestamped frames into up to 72 intervals and lists untimestamped frames separately. Run the analysis again to update a live snapshot. The independent TCP preview works on one direction and uses up to 1 MiB of output. It preserves gaps, reports conflicting overlaps and maps each displayed contribution to original frame bytes. Endpoint reuse without a visible handshake can still make a capture ambiguous. Encrypted payload decoding and live packet replacement are unavailable. The **Intercept** menu reports the current availability.
+Capture Statistics counts original wire bytes from the frames in the workspace snapshot. The table uses the addresses and highest protocol decoded by the built-in decoder. The timeline groups timestamped frames into up to 72 intervals and lists untimestamped frames separately. Run the analysis again to update a live snapshot. The independent TCP preview works on one direction and uses up to 1 MiB of output. It preserves gaps, reports conflicting overlaps and maps each displayed contribution to original frame bytes. Endpoint reuse without a visible handshake can still make a capture ambiguous.
+
+**Intercept → Local HTTP Audit** is an explicit IPv4 loopback reverse proxy. It operates on HTTP messages from clients configured to use its URL and token. Transparent routing, TLS decryption and live packet replacement are unavailable. [Scope and proposed extensions](docs/http-audit.md)
 
 See [the roadmap](ROADMAP.md) for verified features, platform checks and remaining work.
 

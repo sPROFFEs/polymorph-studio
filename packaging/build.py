@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import replace
+from importlib.metadata import distribution
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,6 +89,8 @@ def build() -> None:
         f"{ROOT / 'polymorph' / 'gui' / 'es.qm'}:polymorph/gui",
         "--copy-metadata",
         "PySide6-Essentials",
+        "--copy-metadata",
+        "h11",
         "--exclude-module",
         "scapy",
     ]
@@ -99,6 +102,9 @@ def build() -> None:
     docs.mkdir(exist_ok=True)
     shutil.copy2(ROOT / "LICENSE", docs / "Polymorph-GPL-2.0.txt")
     shutil.copy2(ROOT / "packaging" / "THIRD_PARTY.md", docs)
+    http_parser = distribution("h11")
+    license_path = next(path for path in http_parser.files or () if path.name == "LICENSE.txt")
+    shutil.copy2(http_parser.locate_file(license_path), docs / "h11-MIT.txt")
     approved = ROOT / "packaging" / "redistribution"
     if os.environ.get("BINARY_REDISTRIBUTION") == "approved":
         if not approved.is_dir() or not any(path.is_file() for path in approved.rglob("*")):
@@ -113,12 +119,14 @@ def build() -> None:
         "SECURITY.md",
         "CHANGELOG.md",
         "docs/api.md",
+        "docs/http-audit.md",
         "docs/releases.md",
         "docs/images/workspace.png",
         "docs/images/conversations.png",
         "docs/images/protocol-samples.png",
         "docs/images/capture-provenance.png",
         "docs/images/traffic-timeline.png",
+        "docs/images/local-http-audit.png",
         "packaging/THIRD_PARTY.md",
     ):
         destination = package / file
@@ -145,6 +153,8 @@ def build() -> None:
         translation = extracted / "_internal" / "polymorph" / "gui" / "es.qm"
         if not translation.is_file():
             raise RuntimeError("The archived Spanish translation is missing")
+        if not (extracted / "licenses" / "h11-MIT.txt").is_file():
+            raise RuntimeError("The archived h11 license is missing")
         smoke(extracted / launcher_name)
     print(archive)
 

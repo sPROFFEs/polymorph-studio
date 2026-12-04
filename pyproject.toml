@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = "GPL-2.0-only"
 license-files = ["LICENSE"]
-dependencies = []
+dependencies = ["h11==0.16.0"]
 
 [project.optional-dependencies]
 gui = ["PySide6-Essentials==6.9.3"]

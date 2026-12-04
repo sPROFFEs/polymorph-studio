@@ -251,6 +251,15 @@ PROTOCOLS["vlan"] = (
 )
 
 GLOSSARY = {
+    "http-audit": (
+        "Local HTTP audit",
+        "Configure the port of your own HTTP/1.1 service on 127.0.0.1. Start the session and set "
+        "your client to use the displayed audit URL as its HTTP base URL. Copy the session token "
+        "and send it in the X-Polymorph-Audit-Token request header. Inspect outcomes, durations, "
+        "sizes and header names in the audit dock. Body previews are optional and kept in memory. "
+        "The redacted report omits URLs, header values, tokens and bodies. Stop immediately closes "
+        "the listener and cancels in-flight exchanges.",
+    ),
     "encapsulation": (
         "Encapsulation",
         "Wrapping a protocol unit with another layer's headers or trailers.",

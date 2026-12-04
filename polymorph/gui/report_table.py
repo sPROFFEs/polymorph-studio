@@ -18,6 +18,22 @@ class ReportModel(QAbstractTableModel):
         self.rows = rows
         self.endResetModel()
 
+    def append_rows(self, rows, limit):
+        evicted = max(0, len(self.rows) + len(rows) - limit)
+        old_rows = min(evicted, len(self.rows))
+        if old_rows:
+            self.beginRemoveRows(QModelIndex(), 0, old_rows - 1)
+            self.rows = self.rows[old_rows:]
+            self.endRemoveRows()
+        rows = rows[evicted - old_rows :]
+        if not rows:
+            return evicted
+        start = len(self.rows)
+        self.beginInsertRows(QModelIndex(), start, start + len(rows) - 1)
+        self.rows = (*self.rows, *rows)
+        self.endInsertRows()
+        return evicted
+
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
 

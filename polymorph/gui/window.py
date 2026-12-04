@@ -1,6 +1,7 @@
 """Qt desktop workspace for inspection, editing and passive capture."""
 
 import csv
+import errno
 import json
 import logging
 import queue
@@ -42,6 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from polymorph.backends.capture import export_capture, pcap_omits_metadata
+from polymorph.backends.http_audit import LocalHttpAudit, export_audit_report
 from polymorph.backends.wireshark import (
     PassiveCapture,
     display_matches,
@@ -84,6 +86,7 @@ from polymorph.gui.capture_fields import capture_fields
 from polymorph.gui.conversations import ConversationPanel, endpoint_label
 from polymorph.gui.filter_editor import DisplayFilterCompleter
 from polymorph.gui.help import HelpCenter
+from polymorph.gui.http_audit import HttpAuditPanel
 from polymorph.gui.icons import toolbar_icon
 from polymorph.gui.inspectors import BytesPanel, FieldEditor, PacketTree, compact_table
 from polymorph.gui.models import HEADERS, SORT, PacketModel
@@ -335,6 +338,10 @@ class Window(QMainWindow):
         self.statistics_panel.export_requested.connect(self.save_statistics)
         self.stream_panel = StreamPanel()
         self.stream_panel.inspect_requested.connect(self.inspect_stream_frame)
+        self.http_audit = HttpAuditPanel()
+        self.http_audit.start_requested.connect(self.start_http_audit)
+        self.http_audit.export_requested.connect(self.save_http_audit)
+        self.http_audit.help_requested.connect(lambda: self.show_help("http-audit"))
         self.protocol = DefinitionPanel("protocol")
         self.protocol.run_requested.connect(self.test_template)
         self.protocol.changed.connect(self.protocol_changed)
@@ -354,6 +361,7 @@ class Window(QMainWindow):
             (self.tr("Analysis Results"), "analysis", self.analysis),
             (self.tr("Capture Statistics"), "conversations", self.statistics_panel),
             (self.tr("TCP Stream"), "tcp_stream", self.stream_panel),
+            (self.tr("Local HTTP Audit"), "http_audit", self.http_audit),
             (self.tr("Protocol Builder"), "protocol", self.protocol),
             (self.tr("Protocol Samples"), "protocol_samples", self.protocol_samples),
             (self.tr("Rule Builder"), "rules", self.rules),
@@ -523,7 +531,7 @@ class Window(QMainWindow):
         bar.addSeparator()
         action(
             "intercept",
-            self.tr("Interception Status"),
+            self.tr("Local HTTP Audit"),
             self.interception,
             None,
             standard.SP_MessageBoxInformation,
@@ -648,6 +656,8 @@ class Window(QMainWindow):
             self.statistics_panel.report is not None
             and "statistics-export" not in self.pending_jobs
         )
+        self.http_audit.exporting = "audit-export" in self.pending_jobs
+        self.http_audit.update_session()
         self.stream_action.setEnabled(
             count
             and any(flow.protocol == "TCP" for flow in self.last_flows)
@@ -2117,16 +2127,71 @@ class Window(QMainWindow):
             self.configure_autosave()
 
     def interception(self):
-        QMessageBox.information(
-            self,
-            self.tr("Interception Status"),
-            self.tr(
-                "Active interception is unavailable. Passive capture uses dumpcap; offline edits and rule results stay in the workspace."
-            ),
+        self.reveal("http_audit")
+
+    def start_http_audit(self, config):
+        if self.http_audit.session is not None or "http-audit" in self.pending_jobs:
+            return
+        session = LocalHttpAudit(config)
+        self.http_audit.attach(session)
+
+        def run():
+            try:
+                session.run()
+            except OSError as error:
+                LOG.info("Unable to start local HTTP audit on loopback: %s", error)
+                if error.errno in (errno.EADDRINUSE, 10048):
+                    return "occupied"
+                if error.errno in (errno.EACCES, errno.EPERM, 10013):
+                    return "denied"
+                return "unavailable"
+            except ValueError:
+                return "overlap"
+            except Exception as error:
+                LOG.info("Local HTTP audit stopped with an error: %s", type(error).__name__)
+                return "unavailable"
+            return "finished"
+
+        def show(result):
+            errors = {
+                "occupied": self.tr("The listener port is already in use. Choose another port."),
+                "denied": self.tr(
+                    "The system denied access to the listener port. Choose another port."
+                ),
+                "unavailable": self.tr("Could not run the loopback HTTP listener."),
+                "overlap": self.tr(
+                    "The listener would overlap the service port. Choose another port."
+                ),
+            }
+            self.http_audit.finish(errors.get(result, ""))
+
+        self.work("http-audit", run, show)
+
+    def save_http_audit(self):
+        records = self.http_audit.table.records.rows
+        if not records or "audit-export" in self.pending_jobs:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self, self.tr("Export redacted HTTP audit"), "http-audit.json", "JSON (*.json)"
         )
+        if not filename:
+            return
+        path = Path(filename)
+        if not path.suffix:
+            path = path.with_suffix(".json")
+
+        def write():
+            export_audit_report(path, records)
+            return str(path)
+
+        self.work("audit-export", write, lambda name: self.statusBar().showMessage(name, 5000))
 
     def context_help(self):
-        self.show_help(self.active_field.name if self.active_field else "")
+        focus = QApplication.focusWidget()
+        if focus is not None and self.http_audit.isAncestorOf(focus):
+            self.show_help("http-audit")
+        else:
+            self.show_help(self.active_field.name if self.active_field else "")
 
     def show_help(self, topic=""):
         if not hasattr(self, "help_center"):
@@ -2175,12 +2240,17 @@ class Window(QMainWindow):
         self.work("diagnostics", diagnostics, show)
 
     def closeEvent(self, event):
+        if self.http_audit.session is not None:
+            self.http_audit.stop_session()
+            event.ignore()
+            QTimer.singleShot(200, self.close)
+            return
         if self.capture:
             self.stop_capture()
             event.ignore()
             QTimer.singleShot(200, self.close)
             return
-        if {"save", "autosave", "export"} & self.pending_jobs:
+        if {"save", "autosave", "export", "audit-export"} & self.pending_jobs:
             self.statusBar().showMessage(self.tr("Waiting for the current write to finish."))
             event.ignore()
             QTimer.singleShot(200, self.close)

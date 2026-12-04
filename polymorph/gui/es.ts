@@ -1097,10 +1097,6 @@
             <translation>Generar plantilla de protocolo</translation>
         </message>
         <message>
-            <source>Interception Status</source>
-            <translation>Estado de la interceptación</translation>
-        </message>
-        <message>
             <source>&amp;Preferences…</source>
             <translation>&amp;Preferencias…</translation>
         </message>
@@ -1357,10 +1353,6 @@
             <translation>Intervalo de recuperación (minutos)</translation>
         </message>
         <message>
-            <source>Active interception is unavailable. Passive capture uses dumpcap; offline edits and rule results stay in the workspace.</source>
-            <translation>La interceptación activa no está disponible. La captura pasiva usa dumpcap. Las ediciones y los resultados de reglas quedan en el espacio de trabajo.</translation>
-        </message>
-        <message>
             <source>Diagnostics</source>
             <translation>Diagnóstico</translation>
         </message>
@@ -1591,6 +1583,30 @@
         <message>
             <source>The working copy differs in this range. The TCP preview uses original bytes.</source>
             <translation>La copia de trabajo difiere en este tramo. La vista TCP usa los bytes originales.</translation>
+        </message>
+        <message>
+            <source>Local HTTP Audit</source>
+            <translation>Auditoría HTTP local</translation>
+        </message>
+        <message>
+            <source>The listener port is already in use. Choose another port.</source>
+            <translation>El puerto de escucha está en uso. Elige otro puerto.</translation>
+        </message>
+        <message>
+            <source>The system denied access to the listener port. Choose another port.</source>
+            <translation>El sistema denegó el acceso al puerto de escucha. Elige otro puerto.</translation>
+        </message>
+        <message>
+            <source>Could not run the loopback HTTP listener.</source>
+            <translation>No se pudo ejecutar la escucha HTTP local.</translation>
+        </message>
+        <message>
+            <source>The listener would overlap the service port. Choose another port.</source>
+            <translation>El puerto de escucha coincide con el del servicio. Elige otro puerto.</translation>
+        </message>
+        <message>
+            <source>Export redacted HTTP audit</source>
+            <translation>Exportar auditoría HTTP depurada</translation>
         </message>
     </context>
     <context>
@@ -1847,6 +1863,189 @@
         <message>
             <source>Traffic timeline chart. Use the interval table for keyboard navigation.</source>
             <translation>Gráfico temporal del tráfico. Usa la tabla de intervalos para navegar con el teclado.</translation>
+        </message>
+    </context>
+    <context>
+        <name>HttpAuditPanel</name>
+        <message>
+            <source>Port of your HTTP service on 127.0.0.1</source>
+            <translation>Puerto de tu servicio HTTP en 127.0.0.1</translation>
+        </message>
+        <message>
+            <source>Automatic</source>
+            <translation>Automático</translation>
+        </message>
+        <message>
+            <source>Port clients will connect to on 127.0.0.1</source>
+            <translation>Puerto al que se conectarán los clientes en 127.0.0.1</translation>
+        </message>
+        <message>
+            <source> s</source>
+            <translation> s</translation>
+        </message>
+        <message>
+            <source>Deadline for the full request and response exchange</source>
+            <translation>Tiempo límite para completar la petición y la respuesta</translation>
+        </message>
+        <message>
+            <source>Retain the first 4096 bytes of each body in memory</source>
+            <translation>Conservar en memoria los primeros 4096 bytes de cada cuerpo</translation>
+        </message>
+        <message>
+            <source>Body previews may contain private data and are excluded from reports</source>
+            <translation>Las vistas de cuerpos pueden contener datos privados y se excluyen del informe</translation>
+        </message>
+        <message>
+            <source>Available when the audit starts</source>
+            <translation>Disponible al iniciar la auditoría</translation>
+        </message>
+        <message>
+            <source>Audit client URL</source>
+            <translation>URL para el cliente de auditoría</translation>
+        </message>
+        <message>
+            <source>Copy token</source>
+            <translation>Copiar token</translation>
+        </message>
+        <message>
+            <source>Copy the session token for the X-Polymorph-Audit-Token header</source>
+            <translation>Copiar el token de sesión para la cabecera X-Polymorph-Audit-Token</translation>
+        </message>
+        <message>
+            <source>Start local audit</source>
+            <translation>Iniciar auditoría local</translation>
+        </message>
+        <message>
+            <source>Start listening for explicitly configured clients</source>
+            <translation>Escuchar conexiones de clientes configurados explícitamente</translation>
+        </message>
+        <message>
+            <source>Stop immediately</source>
+            <translation>Detener de inmediato</translation>
+        </message>
+        <message>
+            <source>Close the listener and cancel in-flight exchanges</source>
+            <translation>Cerrar la escucha y cancelar los intercambios en curso</translation>
+        </message>
+        <message>
+            <source>Export redacted report…</source>
+            <translation>Exportar informe depurado…</translation>
+        </message>
+        <message>
+            <source>Export HTTP metadata without body bytes or header values</source>
+            <translation>Exportar metadatos HTTP sin cuerpos ni valores de cabeceras</translation>
+        </message>
+        <message>
+            <source>Clear history</source>
+            <translation>Borrar historial</translation>
+        </message>
+        <message>
+            <source>Audited HTTP exchanges</source>
+            <translation>Intercambios HTTP auditados</translation>
+        </message>
+        <message>
+            <source>Clock (UTC)</source>
+            <translation>Hora (UTC)</translation>
+        </message>
+        <message>
+            <source>Method</source>
+            <translation>Método</translation>
+        </message>
+        <message>
+            <source>HTTP status</source>
+            <translation>Estado HTTP</translation>
+        </message>
+        <message>
+            <source>Outcome</source>
+            <translation>Resultado</translation>
+        </message>
+        <message>
+            <source>Request (B)</source>
+            <translation>Petición (B)</translation>
+        </message>
+        <message>
+            <source>Response (B)</source>
+            <translation>Respuesta (B)</translation>
+        </message>
+        <message>
+            <source>Duration (µs)</source>
+            <translation>Duración (µs)</translation>
+        </message>
+        <message>
+            <source>Route your HTTP/1.1 client to this loopback URL and send the X-Polymorph-Audit-Token header.</source>
+            <translation>Configura tu cliente HTTP/1.1 para usar esta URL local y enviar la cabecera X-Polymorph-Audit-Token.</translation>
+        </message>
+        <message>
+            <source>Local HTTP audit help</source>
+            <translation>Ayuda de auditoría HTTP local</translation>
+        </message>
+        <message>
+            <source>Open the offline guide for local HTTP audit</source>
+            <translation>Abrir la guía sin conexión de auditoría HTTP local</translation>
+        </message>
+        <message>
+            <source>Local service port</source>
+            <translation>Puerto del servicio local</translation>
+        </message>
+        <message>
+            <source>Audit listener port</source>
+            <translation>Puerto de escucha de auditoría</translation>
+        </message>
+        <message>
+            <source>Exchange deadline</source>
+            <translation>Tiempo límite del intercambio</translation>
+        </message>
+        <message>
+            <source>Choose different listener and service ports.</source>
+            <translation>Elige puertos distintos para la escucha y el servicio.</translation>
+        </message>
+        <message>
+            <source>Stopping local audit…</source>
+            <translation>Deteniendo la auditoría local…</translation>
+        </message>
+        <message>
+            <source>Listening on loopback</source>
+            <translation>Escuchando en la interfaz local</translation>
+        </message>
+        <message>
+            <source>Starting local audit…</source>
+            <translation>Iniciando la auditoría local…</translation>
+        </message>
+        <message>
+            <source>Local audit stopped</source>
+            <translation>Auditoría local detenida</translation>
+        </message>
+        <message>
+            <source>Completed %1 · Rejected %2 · Failed %3 · Unretained records %4</source>
+            <translation>Completados %1 · Rechazados %2 · Fallidos %3 · Registros sin conservar %4</translation>
+        </message>
+        <message>
+            <source>Forwarded</source>
+            <translation>Reenviado</translation>
+        </message>
+        <message>
+            <source>Rejected</source>
+            <translation>Rechazado</translation>
+        </message>
+        <message>
+            <source>Failed</source>
+            <translation>Fallido</translation>
+        </message>
+        <message>
+            <source>Request header names</source>
+            <translation>Nombres de cabeceras de petición</translation>
+        </message>
+        <message>
+            <source>Response header names</source>
+            <translation>Nombres de cabeceras de respuesta</translation>
+        </message>
+        <message>
+            <source>Request body preview</source>
+            <translation>Vista del cuerpo de petición</translation>
+        </message>
+        <message>
+            <source>Response body preview</source>
+            <translation>Vista del cuerpo de respuesta</translation>
         </message>
     </context>
 </TS>
