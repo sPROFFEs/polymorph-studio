@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,9 @@ DIST = ROOT / "dist"
 
 
 def smoke(launcher: Path) -> None:
+    from polymorph.backends.capture import export_capture, read_capture
+    from polymorph.core.sessions import Entry, save_session
+
     with tempfile.TemporaryDirectory(prefix="polymorph-smoke-") as directory:
         environment = os.environ | {
             "QT_QPA_PLATFORM": "offscreen",
@@ -31,13 +35,22 @@ def smoke(launcher: Path) -> None:
             + struct.pack("<IIII", 1740000000, 0, len(frame), len(frame))
             + frame
         )
-        subprocess.run(
-            [str(launcher), "--smoke-test", str(capture)],
-            cwd=directory,
-            env=environment,
-            timeout=30,
-            check=True,
+        with_capture_metadata = Path(directory) / "smoke.pcapng"
+        project = Path(directory) / "smoke.polymorph"
+        (original,) = read_capture(capture)
+        annotated = replace(
+            original, capture=replace(original.capture, comments=("Archive smoke fixture",))
         )
+        export_capture(with_capture_metadata, (annotated,))
+        save_session(project, (Entry(annotated, comment="Smoke workspace note"),), {})
+        for sample_capture in (capture, with_capture_metadata, project):
+            subprocess.run(
+                [str(launcher), "--smoke-test", str(sample_capture)],
+                cwd=directory,
+                env=environment,
+                timeout=30,
+                check=True,
+            )
         sample = Path(directory) / "sample.json"
         result = Path(directory) / "output.txt"
         sample.write_text(
@@ -104,6 +117,7 @@ def build() -> None:
         "docs/images/workspace.png",
         "docs/images/conversations.png",
         "docs/images/protocol-samples.png",
+        "docs/images/capture-provenance.png",
         "packaging/THIRD_PARTY.md",
     ):
         destination = package / file
