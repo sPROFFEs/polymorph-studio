@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.1 — Workspace data protection
+
+- Protect open captures and sessions from export destinations that point to the same file. The CLI also rejects conversion, resize and report destinations that alias the input capture.
+- Display a persistent recovery warning when autosave fails. A successful retry updates the recovery snapshot and clears the warning.
+- Keep the desktop open until file exports finish, including conversations, capture statistics and protocol sample comparisons.
+- Save the applied expression and the matching frames together. Older projects show their saved search expression for reapplication when the expression and cached frames cannot be associated reliably.
+
 ## 2.2.0 — Desktop modernization
 
 - Added the Qt desktop workspace, offline inspection, passive capture controls, independent byte and field editing, and versioned SQLite sessions.

@@ -144,6 +144,7 @@ def test_display_filter_snapshot_can_be_reapplied_during_capture(
             return {frame.number for frame in batch if b"engineering" in frame.data}
 
         monkeypatch.setattr("polymorph.gui.window.display_matches", display_filter)
+        window.tshark = True
         window.filter_type.model().item(3).setEnabled(True)
         window.filter_type.setCurrentIndex(3)
         window.filter_entry.setEditText("udp")

@@ -1934,6 +1934,18 @@
             <source>Could not load the listener certificate and unencrypted PEM key.</source>
             <translation>No se pudieron cargar el certificado de escucha y la clave PEM sin cifrar.</translation>
         </message>
+        <message>
+            <source>Recovery save failed</source>
+            <translation>Falló el guardado de recuperación</translation>
+        </message>
+        <message>
+            <source>Apply the saved expression to refresh the filter.</source>
+            <translation>Aplica la expresión guardada para actualizar el filtro.</translation>
+        </message>
+        <message>
+            <source>Could not save the recovery session. %1</source>
+            <translation>No se pudo guardar la sesión de recuperación. %1</translation>
+        </message>
     </context>
     <context>
         <name>CaptureFields</name>

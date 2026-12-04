@@ -12,6 +12,7 @@ from polymorph.backends.wireshark import display_matches
 from polymorph.core.decode import decode
 from polymorph.core.diagnostics import diagnostics
 from polymorph.core.editing import resize_udp_payload
+from polymorph.core.files import paths_alias
 from polymorph.core.neighbor_audit import (
     audit_neighbors,
     export_neighbor_audit,
@@ -69,11 +70,11 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if (
-            args.command in ("neighbors", "provisioning")
+            args.command in ("convert", "resize-udp", "neighbors", "provisioning")
             and args.output is not None
-            and args.output.resolve() == args.capture.resolve()
+            and paths_alias(args.output, args.capture)
         ):
-            raise ValueError("Choose a report path different from the original capture")
+            raise ValueError("Choose an output path different from the original capture")
         if args.command == "doctor":
             print(json.dumps(diagnostics(include_private=args.include_interfaces), indent=2))
         elif args.command == "legacy":
@@ -95,8 +96,6 @@ def main() -> int:
             if args.command == "template":
                 print(from_fields(f"Packet {frame.number}", decode(frame).fields))
             else:
-                if args.output.resolve() == args.capture.resolve():
-                    raise ValueError("Choose an output path different from the original capture")
                 if args.output.suffix.casefold() != ".pcapng":
                     raise ValueError("A derived UDP frame must use the .pcapng extension")
                 derived = resize_udp_payload(frame, bytes.fromhex(args.payload_hex))

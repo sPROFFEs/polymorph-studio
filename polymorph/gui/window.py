@@ -64,7 +64,7 @@ from polymorph.core.audit_correlation import correlate_audit_packets, verify_htt
 from polymorph.core.decode import decode
 from polymorph.core.diagnostics import diagnostics
 from polymorph.core.editing import MAX_UDP_PAYLOAD, WorkingCopy, resize_udp_payload, working_frame
-from polymorph.core.files import atomic_path
+from polymorph.core.files import atomic_path, paths_alias
 from polymorph.core.frames import Field, Span
 from polymorph.core.functions import run_source
 from polymorph.core.neighbor_audit import audit_neighbors, export_neighbor_audit
@@ -167,6 +167,7 @@ class Window(QMainWindow):
         self.capture_queue = queue.Queue(256)
         self.paused_rows = []
         self.pending_jobs = set()
+        self.pending_writes = set()
         self.changed_count = 0
         self.saved_count = 0
         self.autosaved_count = 0
@@ -212,6 +213,9 @@ class Window(QMainWindow):
         self.configure_actions()
         self.stats = QLabel()
         self.stats.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.recovery_warning = QLabel(self.tr("Recovery save failed"))
+        self.recovery_warning.hide()
+        self.statusBar().addPermanentWidget(self.recovery_warning)
         self.statusBar().addPermanentWidget(self.stats)
         self.statusBar().showMessage(self.tr("Ready. Open a capture or select a live interface."))
         self.capture_timer = QTimer(self)
@@ -220,6 +224,10 @@ class Window(QMainWindow):
         self.autosave_timer = QTimer(self)
         self.autosave_timer.timeout.connect(self.autosave)
         self.configure_autosave()
+        self.close_timer = QTimer(self)
+        self.close_timer.setSingleShot(True)
+        self.close_timer.setInterval(200)
+        self.close_timer.timeout.connect(self.close)
         for key, restore in (
             ("layout/geometry", self.restoreGeometry),
             ("layout/docks", self.restoreState),
@@ -284,6 +292,7 @@ class Window(QMainWindow):
         self.setCentralWidget(central)
         self.catalog = ()
         self.filter_revision = 0
+        self.applied_filter = None
         self.filter_snapshot_size = None
         self.update_filter_context()
 
@@ -377,15 +386,30 @@ class Window(QMainWindow):
         self.protocol = DefinitionPanel("protocol")
         self.protocol.run_requested.connect(self.test_template)
         self.protocol.changed.connect(self.protocol_changed)
+        self.protocol.save_requested.connect(
+            lambda path, text: self.export_text(
+                "protocol-export", path, text, self.protocol.result.setText
+            )
+        )
         self.protocol_samples = ProtocolSamplesPanel()
         self.protocol_samples.inspect_requested.connect(self.inspect_template_sample)
         self.protocol_samples.export_requested.connect(self.export_template_comparison)
         self.rules = DefinitionPanel("rules")
         self.rules.run_requested.connect(self.simulate)
         self.rules.changed.connect(self.mark_dirty)
+        self.rules.save_requested.connect(
+            lambda path, text: self.export_text(
+                "rule-export", path, text, self.rules.result.setText
+            )
+        )
         self.python = PythonPanel()
         self.python.requested.connect(self.run_python)
         self.python.changed.connect(self.mark_dirty)
+        self.python.save_requested.connect(
+            lambda path, text: self.export_text(
+                "python-export", path, text, self.python.console.setPlainText
+            )
+        )
         self.panels = {}
         for title, key, panel in (
             (self.tr("Packet Editor"), "fields", self.field_editor),
@@ -608,19 +632,19 @@ class Window(QMainWindow):
         for action, symbol in self.toolbar_icons:
             action.setIcon(toolbar_icon(symbol, self.devicePixelRatioF(), self.palette()))
 
-    def work(self, key, fn, callback, quiet=False):
+    def work(self, key, fn, callback, quiet=False, *, write=False, on_error=None):
         if key in self.pending_jobs:
             return False
         self.pending_jobs.add(key)
+        if write:
+            self.pending_writes.add(key)
 
         def run():
             try:
                 result = fn()
             except Exception as error:
                 LOG.info("%s: %s", key, error)
-                self.completed.emit(
-                    key, None, None if quiet else str(error), callback if quiet else None
-                )
+                self.completed.emit(key, None, None if quiet else str(error), on_error)
             else:
                 self.completed.emit(key, result, None, callback)
 
@@ -628,14 +652,40 @@ class Window(QMainWindow):
         self.refresh_actions()
         return True
 
+    def write_file(self, key, path, operation, done=None, *, protected=None, on_error=None):
+        if protected is None:
+            protected = (self.source_path, self.project_path, self.recovery_path())
+        conflict = self.tr("Choose a path different from the source capture or session.")
+
+        def write():
+            if any(source is not None and paths_alias(path, source) for source in protected):
+                raise ValueError(conflict)
+            operation()
+            return str(path)
+
+        def saved(name):
+            self.statusBar().showMessage(self.tr("Exported %1").replace("%1", name), 5000)
+
+        return self.work(key, write, done or saved, write=True, on_error=on_error)
+
+    def export_text(self, job, filename, content, on_error=None):
+        destination = Path(filename)
+
+        def write():
+            with atomic_path(destination) as temporary:
+                temporary.write_text(content, encoding="utf-8")
+
+        self.write_file(job, destination, write, on_error=on_error)
+
     def finish(self, key, result, error, callback):
         self.pending_jobs.discard(key)
+        self.pending_writes.discard(key)
         if key == "capture":
             self.capture = None
             self.pause_action.setChecked(False)
             self.drain_capture()
         if error is not None:
-            self.report_error(error)
+            (callback or self.report_error)(error)
         elif callback is not None and result is not None:
             callback(result)
         if key == "selection":
@@ -853,6 +903,7 @@ class Window(QMainWindow):
         self.working_size = sum(len(row.entry.working or b"") for row in rows)
         self.analysis.set_views({})
         self.clear_filter()
+        self.recovery_warning.hide()
         self.model.set_rows(rows)
         self.project_path = None if path == self.recovery_path() else path
         self.python.set_sources(metadata.get("functions", {}))
@@ -872,15 +923,23 @@ class Window(QMainWindow):
         view = metadata.get("view", {})
         if not isinstance(view, dict):
             view = {}
-        kind = view.get("filter_type", "text")
-        if not isinstance(kind, str) or (kind == "display" and not self.tshark):
-            kind = "text"
-        self.filter_type.setCurrentIndex(max(0, self.filter_type.findData(kind)))
+        kind = view.get("filter_type")
+        kind_index = self.filter_type.findData(kind) if isinstance(kind, str) else -1
+        self.filter_type.setCurrentIndex(max(0, kind_index))
         expression = view.get("expression")
-        if isinstance(expression, str):
-            self.filter_entry.setEditText(expression[:4096])
+        if not isinstance(expression, str):
+            expression = ""
+        self.filter_entry.setEditText(expression[: self.filter_entry.lineEdit().maxLength()])
         numbers = view.get("matches")
-        if isinstance(numbers, list):
+        restore_filter = (
+            view.get("filter_applied") is True
+            and kind_index >= 0
+            and bool(expression.strip())
+            and expression == self.filter_entry.currentText()
+            and isinstance(numbers, list)
+        )
+        if restore_filter:
+            self.applied_filter = (kind, expression)
             self.proxy.matches = {number for number in numbers[:MAX_FRAMES] if type(number) is int}
             scan_size = view.get("scanned_frames")
             if type(scan_size) is int and 0 <= scan_size <= len(rows):
@@ -913,9 +972,10 @@ class Window(QMainWindow):
         self.packet_changed(self.proxy.index(0, 0), self.proxy.index(-1, -1))
         if self.proxy.rowCount():
             self.packets.setCurrentIndex(self.proxy.index(0, 0))
-        self.statusBar().showMessage(
-            self.tr("Loaded %1 frames").replace("%1", str(len(rows))), 5000
-        )
+        message = self.tr("Loaded %1 frames").replace("%1", str(len(rows)))
+        if isinstance(numbers, list) and not restore_filter:
+            message += " · " + self.tr("Apply the saved expression to refresh the filter.")
+        self.statusBar().showMessage(message, 5000)
 
     def export_original(self):
         self.export(False)
@@ -942,19 +1002,12 @@ class Window(QMainWindow):
         destination = Path(filename)
         if destination.suffix.casefold() != ".pcapng":
             destination = destination.with_suffix(".pcapng")
-        protected = (self.source_path, self.project_path)
 
         def write():
-            resolved = destination.resolve()
-            if any(path and resolved == path.resolve() for path in protected):
-                raise ValueError(
-                    self.tr("Choose a path different from the source capture or session.")
-                )
             derived = resize_udp_payload(working_frame(reference.load(), data), replacement)
             export_capture(destination, (derived,))
-            return str(destination)
 
-        self.work("udp-export", write, lambda name: self.statusBar().showMessage(name, 5000))
+        self.write_file("udp-export", destination, write)
 
     def request_udp_replacement(self, title, prompt):
         data = self.working.data
@@ -1054,16 +1107,10 @@ class Window(QMainWindow):
             include_notes = answer == QMessageBox.StandardButton.Yes
         frames = capture_export_frames(entries, working=working, include_notes=include_notes)
 
-        def write():
-            export_capture(destination, frames, allow_metadata_loss=allow_loss)
-            return str(destination)
-
-        self.work(
+        self.write_file(
             "export",
-            write,
-            lambda name: self.statusBar().showMessage(
-                self.tr("Exported %1").replace("%1", name), 5000
-            ),
+            destination,
+            lambda: export_capture(destination, frames, allow_metadata_loss=allow_loss),
         )
 
     def capture_configuration(self, devices, start):
@@ -1266,6 +1313,7 @@ class Window(QMainWindow):
 
     def clear_filter(self):
         self.filter_revision += 1
+        self.applied_filter = None
         self.filter_snapshot_size = None
         self.filter_entry.setEditText("")
         self.proxy.matches = None
@@ -1283,6 +1331,9 @@ class Window(QMainWindow):
         if "filter" in self.pending_jobs:
             return
         key = self.filter_type.currentData()
+        if key == "display" and not self.tshark:
+            self.statusBar().showMessage(self.tr("TShark is required"), 5000)
+            return
         rows = tuple((row.entry, row.summary) for row in self.model.rows)
         self.filter_revision += 1
         revision = self.filter_revision
@@ -1323,13 +1374,14 @@ class Window(QMainWindow):
         def show(found):
             if revision != self.filter_revision:
                 return
+            self.applied_filter = (key, expression)
             self.proxy.matches = found
             self.filter_snapshot_size = len(rows)
             self.proxy.invalidateFilter()
             history = self.settings.value(f"filters/{key}", [], list)
             history = [expression] + [item for item in history if item != expression]
             self.settings.setValue(f"filters/{key}", history[:20])
-            if self.filter_entry.findText(expression) < 0:
+            if self.filter_type.currentData() == key and self.filter_entry.findText(expression) < 0:
                 self.filter_entry.addItem(expression)
             self.statusBar().showMessage(self.tr("Filter applied"), 3000)
             self.update_status()
@@ -1761,11 +1813,7 @@ class Window(QMainWindow):
         if not path.suffix:
             path = path.with_suffix(".json")
 
-        def write():
-            export(path, report)
-            return str(path)
-
-        self.work(job, write, lambda name: self.statusBar().showMessage(name, 5000))
+        self.write_file(job, path, lambda: export(path, report))
 
     def save_statistics(self):
         report = self.statistics_panel.report
@@ -1780,11 +1828,7 @@ class Window(QMainWindow):
         if not path.suffix:
             path = path.with_suffix(".json")
 
-        def write():
-            export_statistics(path, report)
-            return str(path)
-
-        self.work("statistics-export", write, lambda name: self.statusBar().showMessage(name, 5000))
+        self.write_file("statistics-export", path, lambda: export_statistics(path, report))
 
     def save_flows(self):
         if not self.last_flows:
@@ -1794,11 +1838,12 @@ class Window(QMainWindow):
         )
         if not path:
             return
+        destination = Path(path)
         flows = self.last_flows
 
         def write():
             with (
-                atomic_path(Path(path)) as temporary,
+                atomic_path(destination) as temporary,
                 temporary.open("w", newline="", encoding="utf-8") as file,
             ):
                 writer = csv.writer(file)
@@ -1831,9 +1876,8 @@ class Window(QMainWindow):
                             flow.last,
                         )
                     )
-            return path
 
-        self.work("csv", write, lambda name: self.statusBar().showMessage(name, 5000))
+        self.write_file("csv", destination, write)
 
     def follow_tcp(self):
         choices = [
@@ -2185,11 +2229,8 @@ class Window(QMainWindow):
             ):
                 json.dump(document, file, ensure_ascii=False, indent=2)
                 file.write("\n")
-            return destination
 
-        self.work(
-            "template-export", write, lambda path: self.statusBar().showMessage(str(path), 5000)
-        )
+        self.write_file("template-export", destination, write)
 
     def simulate(self, source):
         frames = tuple(row.entry.frame for row in self.model.rows)
@@ -2250,6 +2291,10 @@ class Window(QMainWindow):
 
     def session_metadata(self):
         results = {key: value[:100_000] for key, value in list(self.analysis.views.items())[:8]}
+        filter_kind, expression = self.applied_filter or (
+            self.filter_type.currentData(),
+            self.filter_entry.currentText(),
+        )
         return {
             "templates": self.protocol.source.toPlainText(),
             "rules": self.rules.source.toPlainText(),
@@ -2258,8 +2303,9 @@ class Window(QMainWindow):
             "columns": bytes(self.packets.horizontalHeader().saveState()).hex(),
             "analysis": results,
             "view": {
-                "filter_type": self.filter_type.currentData(),
-                "expression": self.filter_entry.currentText(),
+                "filter_type": filter_kind,
+                "expression": expression,
+                "filter_applied": self.applied_filter is not None,
                 "matches": sorted(self.proxy.matches) if self.proxy.matches is not None else None,
                 "scanned_frames": self.filter_snapshot_size,
                 "hide_ignored": self.proxy.hide_ignored,
@@ -2287,20 +2333,46 @@ class Window(QMainWindow):
         limits = self.workspace_limits
         metadata = self.session_metadata()
         revision = self.changed_count
+        workspace = self.workspace_revision
+        allowed = self.recovery_path() if recovery else self.project_path
+        protected = tuple(
+            source
+            for source in (self.source_path, self.project_path, self.recovery_path())
+            if path != allowed or source != allowed
+        )
 
         def write():
+            if recovery:
+                path.parent.mkdir(parents=True, exist_ok=True)
             save_session(path, (entry.load() for entry in entries), metadata, limits)
-            return True
 
         def done(_):
+            if workspace != self.workspace_revision:
+                return
             if recovery:
                 self.autosaved_count = revision
+                self.recovery_warning.hide()
             else:
                 self.project_path, self.saved_count = path, revision
                 self.setWindowTitle(f"{path.name} — Polymorph Studio")
                 self.statusBar().showMessage(self.tr("Session saved"), 5000)
 
-        self.work("autosave" if recovery else "save", write, done, quiet=recovery)
+        def recovery_failed(error):
+            if workspace == self.workspace_revision:
+                self.recovery_warning.setToolTip(error)
+                self.recovery_warning.show()
+                self.statusBar().showMessage(
+                    self.tr("Could not save the recovery session. %1").replace("%1", error), 10000
+                )
+
+        self.write_file(
+            "autosave" if recovery else "save",
+            path,
+            write,
+            done,
+            protected=protected,
+            on_error=recovery_failed if recovery else None,
+        )
 
     def recovery_path(self):
         return Path(self.settings.fileName()).parent / "polymorph-recovery.polymorph"
@@ -2310,17 +2382,17 @@ class Window(QMainWindow):
         self.autosave_timer.stop()
         if minutes > 0:
             self.autosave_timer.start(minutes * 60_000)
+        else:
+            self.recovery_warning.hide()
 
     def autosave(self):
-        if self.changed_count == self.saved_count or self.changed_count == self.autosaved_count:
+        if (
+            self.changed_count == self.saved_count
+            or self.changed_count == self.autosaved_count
+            or self.close_timer.isActive()
+        ):
             return
-        path = self.recovery_path()
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            self.statusBar().showMessage(str(error), 5000)
-            return
-        self.write_session(path, True)
+        self.write_session(self.recovery_path(), True)
 
     def preferences(self):
         from polymorph.gui.app import apply_theme
@@ -2476,11 +2548,7 @@ class Window(QMainWindow):
         if not path.suffix:
             path = path.with_suffix(".json")
 
-        def write():
-            export_audit_report(path, records)
-            return str(path)
-
-        self.work("audit-export", write, lambda name: self.statusBar().showMessage(name, 5000))
+        self.write_file("audit-export", path, lambda: export_audit_report(path, records))
 
     def find_http_audit_packets(self, record, connections):
         revision = self.workspace_revision
@@ -2598,18 +2666,7 @@ class Window(QMainWindow):
                     "JSON (*.json)",
                 )
                 if path:
-                    output = data
-
-                    def write():
-                        with atomic_path(Path(path)) as temporary:
-                            temporary.write_text(output + "\n", encoding="utf-8")
-                        return path
-
-                    self.work(
-                        "diagnostics-export",
-                        write,
-                        lambda name: self.statusBar().showMessage(name, 5000),
-                    )
+                    self.export_text("diagnostics-export", path, data + "\n")
 
             def display(include_details):
                 nonlocal data
@@ -2643,28 +2700,19 @@ class Window(QMainWindow):
         if self.http_audit.session is not None:
             self.http_audit.stop_session()
             event.ignore()
-            QTimer.singleShot(200, self.close)
+            self.close_timer.start()
             return
         if self.capture:
             self.stop_capture()
             event.ignore()
-            QTimer.singleShot(200, self.close)
+            self.close_timer.start()
             return
-        writes = {
-            "save",
-            "autosave",
-            "export",
-            "audit-export",
-            "neighbor-export",
-            "provisioning-export",
-            "diagnostics-export",
-            "udp-export",
-        }
-        if writes & self.pending_jobs:
+        if self.pending_writes:
             self.statusBar().showMessage(self.tr("Waiting for the current write to finish."))
             event.ignore()
-            QTimer.singleShot(200, self.close)
+            self.close_timer.start()
             return
+        self.close_timer.stop()
         if not self.discard_ok():
             event.ignore()
             return

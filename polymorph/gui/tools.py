@@ -91,6 +91,7 @@ class TextViews(QWidget):
 
 class DefinitionPanel(QWidget):
     run_requested = Signal(str)
+    save_requested = Signal(str, str)
     changed = Signal()
 
     def __init__(self, mode: str) -> None:
@@ -582,9 +583,10 @@ class DefinitionPanel(QWidget):
         if path:
             try:
                 self.document()
-                Path(path).write_text(self.source.toPlainText(), encoding="utf-8")
-            except (OSError, ValueError) as error:
+            except ValueError as error:
                 self.result.setText(str(error))
+            else:
+                self.save_requested.emit(path, self.source.toPlainText())
 
 
 class PythonHighlighter(QSyntaxHighlighter):
@@ -701,6 +703,7 @@ class SourceEditor(QPlainTextEdit):
 
 class PythonPanel(QWidget):
     requested = Signal(str)
+    save_requested = Signal(str, str)
     changed = Signal()
 
     def __init__(self):
@@ -833,10 +836,7 @@ class PythonPanel(QWidget):
             self, self.tr("Export Python"), self.last_name + ".py", "Python (*.py)"
         )
         if path:
-            try:
-                Path(path).write_text(self.source.toPlainText(), encoding="utf-8")
-            except OSError as error:
-                self.console.setPlainText(str(error))
+            self.save_requested.emit(path, self.source.toPlainText())
 
     def validate(self):
         try:
