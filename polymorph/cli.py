@@ -11,6 +11,7 @@ from polymorph.backends.capture import export_capture, read_capture
 from polymorph.backends.wireshark import display_matches
 from polymorph.core.decode import decode
 from polymorph.core.diagnostics import diagnostics
+from polymorph.core.editing import resize_udp_payload
 from polymorph.core.neighbor_audit import (
     audit_neighbors,
     export_neighbor_audit,
@@ -43,6 +44,13 @@ def main() -> int:
     template = commands.add_parser("template", help="Generate a protocol definition from a frame")
     template.add_argument("capture", type=Path)
     template.add_argument("--number", type=int, default=1)
+    udp_edit = commands.add_parser(
+        "resize-udp", help="Export one derived PCAPNG frame with a replaced UDP payload"
+    )
+    udp_edit.add_argument("capture", type=Path)
+    udp_edit.add_argument("output", type=Path)
+    udp_edit.add_argument("--number", type=int, default=1)
+    udp_edit.add_argument("--payload-hex", required=True, help="Replacement UDP payload in hex")
     neighbors = commands.add_parser("neighbors", help="Audit observed ARP and NDP address claims")
     neighbors.add_argument("capture", type=Path)
     neighbors.add_argument("-o", "--output", type=Path)
@@ -51,7 +59,10 @@ def main() -> int:
     )
     provisioning.add_argument("capture", type=Path)
     provisioning.add_argument("-o", "--output", type=Path)
-    commands.add_parser("doctor", help="Print a redacted diagnostic report")
+    doctor = commands.add_parser("doctor", help="Print a redacted diagnostic report")
+    doctor.add_argument(
+        "--include-interfaces", action="store_true", help="Include local capture interface names"
+    )
     commands.add_parser(
         "legacy", help="Launch the classic offline console (requires the legacy extra)"
     )
@@ -64,7 +75,7 @@ def main() -> int:
         ):
             raise ValueError("Choose a report path different from the original capture")
         if args.command == "doctor":
-            print(json.dumps(diagnostics(), indent=2))
+            print(json.dumps(diagnostics(include_private=args.include_interfaces), indent=2))
         elif args.command == "legacy":
             from polymorph.UI.maininterface import MainInterface
 
@@ -75,13 +86,21 @@ def main() -> int:
                 read_capture(args.capture),
                 allow_metadata_loss=args.allow_metadata_loss,
             )
-        elif args.command == "template":
+        elif args.command in ("template", "resize-udp"):
             frame = next(
                 (frame for frame in read_capture(args.capture) if frame.number == args.number), None
             )
             if frame is None:
                 raise ValueError(f"Frame {args.number} is not in the capture")
-            print(from_fields(f"Packet {frame.number}", decode(frame).fields))
+            if args.command == "template":
+                print(from_fields(f"Packet {frame.number}", decode(frame).fields))
+            else:
+                if args.output.resolve() == args.capture.resolve():
+                    raise ValueError("Choose an output path different from the original capture")
+                if args.output.suffix.casefold() != ".pcapng":
+                    raise ValueError("A derived UDP frame must use the .pcapng extension")
+                derived = resize_udp_payload(frame, bytes.fromhex(args.payload_hex))
+                export_capture(args.output, (derived,))
         elif args.command == "neighbors":
             report = audit_neighbors(read_capture(args.capture))
             if args.output is None:

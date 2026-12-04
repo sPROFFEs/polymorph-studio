@@ -66,6 +66,111 @@ def test_desktop_capture_selection_and_session(tmp_path, capture):
     window.close()
 
 
+def test_hex_cell_editor_preserves_original_and_undo(tmp_path, capture):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
+
+    app = QApplication.instance() or QApplication([])
+    window = Window(QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
+    window.show()
+    try:
+        assert window.open_path(capture)
+        drain(app, lambda: window.selected_frame is not None)
+        table = window.bytes.table
+        model = window.bytes.model
+        initial = window.working.original
+        cell = model.index(0, 1)
+        table.setCurrentIndex(cell)
+        table.setFocus()
+        QTest.keyClick(table, Qt.Key.Key_F2)
+        editor = app.focusWidget()
+        assert isinstance(editor, QLineEdit)
+        QTest.keyClicks(editor, "7a")
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        drain(app, lambda: window.working.data[0] == 0x7A)
+        assert window.model.rows[0].entry.frame.data == initial
+        assert len(window.working.undo_stack) == 1
+
+        window.bytes.mode.setCurrentIndex(1)
+        table.setCurrentIndex(model.index(0, 2))
+        QTest.keyClick(table, Qt.Key.Key_F2)
+        editor = app.focusWidget()
+        assert isinstance(editor, QLineEdit)
+        QTest.keyClicks(editor, "Q")
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        drain(app, lambda: window.working.data[:2] == b"zQ")
+        window.undo()
+        assert window.working.data == b"z" + initial[1:]
+        window.redo()
+        assert window.working.data[:2] == b"zQ"
+        window.reveal("interpret_bytes")
+        window.bytes.show_span(Span(0, 2))
+        assert window.byte_interpreter.values.records.rows[1] == (
+            16,
+            str(0x7A51),
+            str(0x517A),
+            str(0x7A51),
+            str(0x517A),
+        )
+        assert "01111010 01010001" in window.byte_interpreter.preview.toPlainText()
+        assert "zQ" in window.byte_interpreter.preview.toPlainText()
+        window.bytes.set_editable(False)
+        assert not bool(model.flags(cell) & Qt.ItemFlag.ItemIsEditable)
+        assert not model.setData(cell, b"x")
+        window.saved_count = window.changed_count
+    finally:
+        assert window.close()
+
+
+def test_display_filter_snapshot_can_be_reapplied_during_capture(
+    tmp_path, capture, frames, monkeypatch
+):
+    from polymorph.core.storage import FrameStore
+    from polymorph.gui.workspace import capture_row
+
+    app = QApplication.instance() or QApplication([])
+    window = Window(QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
+    window.show()
+    try:
+        assert window.open_path(capture)
+        drain(app, lambda: window.selected_frame is not None)
+        window.capture = object()
+        seen = []
+
+        def display_filter(snapshot, expression):
+            batch = tuple(snapshot)
+            seen.append((expression, tuple(frame.number for frame in batch)))
+            return {frame.number for frame in batch if b"engineering" in frame.data}
+
+        monkeypatch.setattr("polymorph.gui.window.display_matches", display_filter)
+        window.filter_type.model().item(3).setEnabled(True)
+        window.filter_type.setCurrentIndex(3)
+        window.filter_entry.setEditText("udp")
+        window.apply_filter()
+        drain(app, lambda: "filter" not in window.pending_jobs)
+        assert seen == [("udp", (1, 2, 3, 4))]
+        assert "4 of 4" in window.filter_coverage.text()
+        assert window.proxy.rowCount() == 1
+
+        later = replace(next(frame for frame in frames if b"engineering" in frame.data), number=5)
+        window.capture_queue.put(capture_row(FrameStore(window.workspace_limits), later))
+        window.drain_capture()
+        assert "4 of 5" in window.filter_coverage.text()
+        assert window.proxy.rowCount() == 1
+        window.apply_filter()
+        drain(app, lambda: "filter" not in window.pending_jobs)
+        assert seen[-1] == ("udp", (1, 2, 3, 4, 5))
+        assert window.proxy.rowCount() == 2
+        window.capture = None
+        window.update_status()
+        assert window.filter_coverage.isHidden()
+    finally:
+        window.capture = None
+        window.saved_count = window.changed_count
+        assert window.close()
+
+
 def test_desktop_capture_comments_and_optional_note_export(tmp_path, frames, monkeypatch):
     from PySide6.QtWidgets import QFileDialog, QMessageBox
 

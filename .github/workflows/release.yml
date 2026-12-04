@@ -120,6 +120,17 @@ jobs:
           capture_path.write_bytes(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
           report = json.loads(run(cli, "provisioning", capture_path, capture=True).stdout)
           assert report["version"] == 1 and report["configurations"] == []
+          packet = bytes.fromhex("4500001c0000000040110000c0000201c0000202a0281f4000080000")
+          udp_path = scratch / "udp.pcap"
+          udp_path.write_bytes(
+              struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 101)
+              + struct.pack("<IIII", 1, 0, len(packet), len(packet))
+              + packet
+          )
+          derived_path = scratch / "derived.pcapng"
+          run(cli, "resize-udp", udp_path, derived_path, "--payload-hex", "010203")
+          frame = json.loads(run(cli, "inspect", derived_path, "--limit", "1", capture=True).stdout)
+          assert frame["protocol"] == "UDP" and frame["length"] == len(packet) + 3
           run(python, "-m", "pip", "install", "-c", constraints, f"{wheel}[gui]")
           run(python, "-m", "pip", "check")
           run(scripts / f"polymorph-studio{extension}", "--smoke-test")

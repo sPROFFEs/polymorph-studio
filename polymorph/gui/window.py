@@ -18,6 +18,7 @@ from PySide6.QtNetwork import QNetworkInterface
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QCompleter,
     QDialog,
@@ -55,10 +56,10 @@ from polymorph.backends.wireshark import (
     validate_capture_filter,
 )
 from polymorph.core.analysis import inspect_payload, tcp_stream
-from polymorph.core.audit_correlation import correlate_audit_packets
+from polymorph.core.audit_correlation import correlate_audit_packets, verify_http_payload
 from polymorph.core.decode import decode
 from polymorph.core.diagnostics import diagnostics
-from polymorph.core.editing import WorkingCopy
+from polymorph.core.editing import MAX_UDP_PAYLOAD, WorkingCopy, resize_udp_payload
 from polymorph.core.files import atomic_path
 from polymorph.core.frames import Field, Span
 from polymorph.core.functions import run_source
@@ -85,11 +86,12 @@ from polymorph.core.storage import (
 )
 from polymorph.core.templates import ProtocolTemplate, fields_in, from_fields
 from polymorph.core.validation import validate, with_data
+from polymorph.gui.byte_interpreter import ByteInterpreter
 from polymorph.gui.capture_fields import capture_fields
 from polymorph.gui.conversations import ConversationPanel, endpoint_label
 from polymorph.gui.filter_editor import DisplayFilterCompleter
 from polymorph.gui.help import HelpCenter
-from polymorph.gui.http_audit import HttpAuditPanel
+from polymorph.gui.http_audit import HttpAuditPanel, HttpPayloadEvidence
 from polymorph.gui.icons import toolbar_icon
 from polymorph.gui.inspectors import BytesPanel, FieldEditor, PacketTree, compact_table
 from polymorph.gui.models import HEADERS, SORT, PacketModel
@@ -149,6 +151,7 @@ class Window(QMainWindow):
         self.setDockNestingEnabled(True)
         self.resize(1440, 900)
         self.project_path = None
+        self.source_path = None
         self.workspace_revision = 0
         self.protocol_definition = None
         self.protocol_navigation = None
@@ -268,11 +271,15 @@ class Window(QMainWindow):
         self.clear_scope_button.clicked.connect(lambda: self.set_analysis_scope(None))
         self.clear_scope_button.hide()
         bar.addWidget(self.clear_scope_button)
+        self.filter_coverage = QLabel()
+        self.filter_coverage.hide()
+        bar.addWidget(self.filter_coverage)
         layout.addLayout(bar)
         layout.addWidget(self.packets)
         self.setCentralWidget(central)
         self.catalog = ()
         self.filter_revision = 0
+        self.filter_snapshot_size = None
         self.update_filter_context()
 
     def install_catalog(self, names):
@@ -333,6 +340,10 @@ class Window(QMainWindow):
         self.resizeDocks([inspector, self.hex_dock], [350, 350], Qt.Orientation.Vertical)
         self.field_editor = FieldEditor()
         self.field_editor.edited.connect(self.edited)
+        self.byte_interpreter = ByteInterpreter()
+        self.bytes.range_changed.connect(
+            lambda span: self.byte_interpreter.set_selection(self.bytes.model.working, span)
+        )
         self.payload = TextViews()
         self.analysis = TextViews()
         self.conversation_panel = ConversationPanel()
@@ -348,6 +359,7 @@ class Window(QMainWindow):
         self.http_audit.export_requested.connect(self.save_http_audit)
         self.http_audit.help_requested.connect(lambda: self.show_help("http-audit"))
         self.http_audit.packets_requested.connect(self.find_http_audit_packets)
+        self.http_audit.evidence_requested.connect(self.inspect_frame_evidence)
         self.neighbor_audit = NeighborAuditPanel()
         self.neighbor_audit.refresh_requested.connect(self.scan_neighbors)
         self.neighbor_audit.inspect_requested.connect(self.inspect_frame_evidence)
@@ -372,6 +384,7 @@ class Window(QMainWindow):
         for title, key, panel in (
             (self.tr("Packet Editor"), "fields", self.field_editor),
             (self.tr("Payload Inspector"), "payload", self.payload),
+            (self.tr("Byte Interpreter"), "interpret_bytes", self.byte_interpreter),
             (self.tr("Analysis Results"), "analysis", self.analysis),
             (self.tr("Capture Statistics"), "conversations", self.statistics_panel),
             (self.tr("TCP Stream"), "tcp_stream", self.stream_panel),
@@ -443,6 +456,12 @@ class Window(QMainWindow):
         )
         self.export_working_action = action(
             "file", self.tr("Export Working Copies…"), self.export_working
+        )
+        self.resize_udp_action = action(
+            "file", self.tr("Export Packet with New UDP Payload…"), self.export_resized_udp
+        )
+        self.resize_udp_action.setToolTip(
+            self.tr("Export a derived IPv4 or IPv6 UDP frame with adjusted lengths and checksums")
         )
         self.save_action = action(
             "file", self.tr("&Save Session"), self.save, QKeySequence.StandardKey.Save
@@ -648,6 +667,12 @@ class Window(QMainWindow):
         self.export_working_action.setEnabled(
             count and bool(self.working_size) and "export" not in self.pending_jobs
         )
+        self.resize_udp_action.setEnabled(
+            not active
+            and selected
+            and self.model.rows[self.current].summary.protocol == "UDP"
+            and "udp-export" not in self.pending_jobs
+        )
         self.save_action.setEnabled(
             (count or self.changed_count != self.saved_count)
             and not {"load", "save"} & self.pending_jobs
@@ -717,6 +742,14 @@ class Window(QMainWindow):
             .replace("%2", str(len(self.model.rows)))
             .replace("%3", self.tr("Passive capture") if self.capture else self.tr("Offline"))
         )
+        scanned = self.filter_snapshot_size
+        total = len(self.model.rows)
+        partial = scanned is not None and (self.capture is not None or scanned < total)
+        if partial:
+            text = self.tr("Filter snapshot · %1 of %2 frames scanned")
+            self.filter_coverage.setText(text.replace("%1", str(scanned)).replace("%2", str(total)))
+            self.filter_coverage.setToolTip(self.tr("Reapply the filter to include later packets."))
+        self.filter_coverage.setVisible(partial)
 
     def discard_ok(self):
         if self.changed_count == self.saved_count:
@@ -789,6 +822,7 @@ class Window(QMainWindow):
 
     def install_rows(self, workspace: Workspace):
         rows, metadata, path = workspace.rows, workspace.metadata, workspace.path
+        self.source_path = workspace.source
         self.workspace_revision += 1
         self.reset_protocol_samples()
         self.evidence_navigation = None
@@ -800,6 +834,7 @@ class Window(QMainWindow):
         self.statistics_panel.set_report(None)
         self.neighbor_audit.set_report(None)
         self.provisioning_audit.set_report(None)
+        self.http_audit.clear_evidence()
         self.original_size = sum(row.entry.frame.captured_length for row in rows)
         self.working_size = sum(len(row.entry.working or b"") for row in rows)
         self.analysis.set_views({})
@@ -833,6 +868,9 @@ class Window(QMainWindow):
         numbers = view.get("matches")
         if isinstance(numbers, list):
             self.proxy.matches = {number for number in numbers[:MAX_FRAMES] if type(number) is int}
+            scan_size = view.get("scanned_frames")
+            if type(scan_size) is int and 0 <= scan_size <= len(rows):
+                self.filter_snapshot_size = scan_size
         ignored = view.get("hide_ignored") is True
         self.ignored_action.setChecked(ignored)
         self.toggle_ignored(ignored)
@@ -870,6 +908,46 @@ class Window(QMainWindow):
 
     def export_working(self):
         self.export(True)
+
+    def export_resized_udp(self):
+        reference = self.selected_frame
+        if reference is None or not self.resize_udp_action.isEnabled():
+            return
+        data = self.working.data
+        payload = next((field.span for field in self.current_fields if field.name == "data"), None)
+        initial = payload.read(data).hex(" ") if payload else ""
+        replacement, accepted = QInputDialog.getMultiLineText(
+            self,
+            self.tr("Derived UDP packet"),
+            self.tr("Enter the full UDP payload in hexadecimal. The output is a new PCAPNG."),
+            initial,
+        )
+        if not accepted:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self, self.tr("Export Derived UDP Packet"), "derived-udp.pcapng", "PCAPNG (*.pcapng)"
+        )
+        if not filename:
+            return
+        destination = Path(filename)
+        if destination.suffix.casefold() != ".pcapng":
+            destination = destination.with_suffix(".pcapng")
+        protected = (self.source_path, self.project_path)
+
+        def write():
+            if any(path and destination.resolve() == path.resolve() for path in protected):
+                raise ValueError(
+                    self.tr("Choose a path different from the source capture or session.")
+                )
+            if len(replacement) > MAX_UDP_PAYLOAD * 4:
+                raise ValueError(self.tr("The hexadecimal input exceeds the UDP payload limit."))
+            derived = resize_udp_payload(
+                with_data(reference.load(), data), bytes.fromhex(replacement)
+            )
+            export_capture(destination, (derived,))
+            return str(destination)
+
+        self.work("udp-export", write, lambda name: self.statusBar().showMessage(name, 5000))
 
     def export(self, working):
         pcapng_filter, pcap_filter = self.tr("PCAPNG (*.pcapng)"), self.tr("PCAP (*.pcap)")
@@ -1138,6 +1216,7 @@ class Window(QMainWindow):
 
     def clear_filter(self):
         self.filter_revision += 1
+        self.filter_snapshot_size = None
         self.filter_entry.setEditText("")
         self.proxy.matches = None
         self.proxy.analysis_scope = None
@@ -1151,12 +1230,9 @@ class Window(QMainWindow):
         if not expression:
             self.clear_filter()
             return
-        key = self.filter_type.currentData()
-        if self.capture:
-            self.statusBar().showMessage(
-                self.tr("Stop capture before filtering a complete workspace."), 5000
-            )
+        if "filter" in self.pending_jobs:
             return
+        key = self.filter_type.currentData()
         rows = tuple((row.entry, row.summary) for row in self.model.rows)
         self.filter_revision += 1
         revision = self.filter_revision
@@ -1198,6 +1274,7 @@ class Window(QMainWindow):
             if revision != self.filter_revision:
                 return
             self.proxy.matches = found
+            self.filter_snapshot_size = len(rows)
             self.proxy.invalidateFilter()
             history = self.settings.value(f"filters/{key}", [], list)
             history = [expression] + [item for item in history if item != expression]
@@ -2088,6 +2165,7 @@ class Window(QMainWindow):
                 "filter_type": self.filter_type.currentData(),
                 "expression": self.filter_entry.currentText(),
                 "matches": sorted(self.proxy.matches) if self.proxy.matches is not None else None,
+                "scanned_frames": self.filter_snapshot_size,
                 "hide_ignored": self.proxy.hide_ignored,
                 "grouping": self.proxy.grouping,
             },
@@ -2308,18 +2386,44 @@ class Window(QMainWindow):
         audit = self.http_audit
 
         def find():
-            return correlate_audit_packets(
+            matches = correlate_audit_packets(
                 ((row.entry.frame.number, row.entry.frame.timestamp_ns, row.flow) for row in rows),
                 connections,
             )
+            evidence = []
+            available = verified = 0
+            for connection in connections:
+                references = tuple(
+                    row.entry.frame
+                    for row in rows
+                    if row.entry.frame.number in matches and row.flow == connection.flow
+                )
+                for response, source, destination, wire in (
+                    (False, connection.source, connection.destination, connection.request),
+                    (True, connection.destination, connection.source, connection.response),
+                ):
+                    if wire is None:
+                        continue
+                    available += 1
+                    parts = verify_http_payload(
+                        (reference.load() for reference in references), source, destination, wire
+                    )
+                    verified += bool(parts)
+                    evidence.extend(
+                        HttpPayloadEvidence(connection, response, part) for part in parts
+                    )
+            return matches, evidence, available, verified
 
-        def show(matches):
+        def show(result):
             if (
                 revision != self.workspace_revision
                 or audit.table.record(audit.table.currentIndex()) is not record
+                or audit.legs.currentData() != connections
             ):
                 return
+            matches, evidence, available, verified = result
             if not matches:
+                audit.clear_evidence()
                 self.statusBar().showMessage(
                     self.tr("No candidate TCP frames in this capture."), 5000
                 )
@@ -2328,6 +2432,7 @@ class Window(QMainWindow):
                 "%1", str(len(matches))
             )
             self.set_analysis_scope(lambda row: row.entry.frame.number in matches, label)
+            audit.set_evidence(tuple(evidence), available, verified)
             first = self.proxy.index(0, 0)
             if first.isValid():
                 self.packets.setCurrentIndex(first)
@@ -2347,6 +2452,8 @@ class Window(QMainWindow):
             self.show_help("neighbor-audit")
         elif focus is not None and self.provisioning_audit.isAncestorOf(focus):
             self.show_help("provisioning-audit")
+        elif focus is not None and self.byte_interpreter.isAncestorOf(focus):
+            self.show_help("endianness")
         else:
             self.show_help(self.active_field.name if self.active_field else "")
 
@@ -2359,19 +2466,22 @@ class Window(QMainWindow):
         self.help_center.activateWindow()
 
     def show_diagnostics(self):
+        config_path = Path(self.settings.fileName()).parent
+
         def show(report):
-            report["Workspace settings"] = "Writable" if self.settings.isWritable() else "Read-only"
-            data = json.dumps(report, indent=2)
             dialog = QDialog(self)
             dialog.setWindowTitle(self.tr("Diagnostics"))
             dialog.resize(640, 480)
             layout = QVBoxLayout(dialog)
+            private = QCheckBox(self.tr("Include interface names and the configuration path"))
+            private.setToolTip(self.tr("These details may identify this machine or user account."))
+            layout.addWidget(private)
             content = TextViews()
-            content.set_views({self.tr("Redacted report"): data})
             layout.addWidget(content)
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
             buttons.rejected.connect(dialog.reject)
             copy = buttons.addButton(self.tr("Copy"), QDialogButtonBox.ButtonRole.ActionRole)
+            data = ""
             copy.clicked.connect(lambda: QApplication.clipboard().setText(data))
 
             def export():
@@ -2382,19 +2492,46 @@ class Window(QMainWindow):
                     "JSON (*.json)",
                 )
                 if path:
-                    try:
-                        Path(path).write_text(data + "\n", encoding="utf-8")
-                    except OSError as error:
-                        self.report_error(str(error))
+                    output = data
+
+                    def write():
+                        with atomic_path(Path(path)) as temporary:
+                            temporary.write_text(output + "\n", encoding="utf-8")
+                        return path
+
+                    self.work(
+                        "diagnostics-export",
+                        write,
+                        lambda name: self.statusBar().showMessage(name, 5000),
+                    )
+
+            def display(include_details):
+                nonlocal data
+                result = report.copy()
+                if not include_details:
+                    result.pop("Capture interfaces", None)
+                    result.pop("Configuration path", None)
+                result["Workspace settings"] = (
+                    "Writable" if self.settings.isWritable() else "Read-only"
+                )
+                data = json.dumps(result, indent=2)
+                title = self.tr("Full report") if include_details else self.tr("Redacted report")
+                content.set_views({title: data})
 
             save_button = buttons.addButton(
                 self.tr("Export…"), QDialogButtonBox.ButtonRole.ActionRole
             )
             save_button.clicked.connect(export)
+            private.toggled.connect(display)
             layout.addWidget(buttons)
+            display(False)
             dialog.exec()
 
-        self.work("diagnostics", diagnostics, show)
+        self.work(
+            "diagnostics",
+            lambda: diagnostics(configuration=config_path, include_private=True),
+            show,
+        )
 
     def closeEvent(self, event):
         if self.http_audit.session is not None:
@@ -2414,6 +2551,8 @@ class Window(QMainWindow):
             "audit-export",
             "neighbor-export",
             "provisioning-export",
+            "diagnostics-export",
+            "udp-export",
         }
         if writes & self.pending_jobs:
             self.statusBar().showMessage(self.tr("Waiting for the current write to finish."))

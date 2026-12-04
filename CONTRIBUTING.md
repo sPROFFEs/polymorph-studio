@@ -15,7 +15,9 @@ The dedicated passive capture workflow tests Linux loopback traffic in an isolat
 
     unshare -Urn sh -c 'ip link set lo up && exec python tests/live_capture_smoke.py'
 
-This requires dumpcap. It verifies successful BPF compilation, rejection of an invalid filter, capture on lo and any, mixed link types in the output, and helper shutdown. It also checks that the HTTP audit can correlate both TCP connections from captured loopback traffic.
+This requires dumpcap. It verifies successful BPF compilation, rejection of an invalid filter, capture on lo and any, mixed link types in the output, and helper shutdown. It also verifies the complete request and response bytes on both TCP connections from captured loopback traffic. The committed TLS fixtures belong only to the loopback tests and can be used without third-party services or an OpenSSL executable.
+
+On a Windows host with Wireshark dumpcap, Npcap and permission to capture on its loopback device, run `python tests/live_capture_smoke.py`. The same test checks Npcap's loopback link type, BPF compilation, capture and shutdown. It runs separately from the headless Windows CI. [Npcap loopback device](https://npcap.com/guide/npcap-devguide.html#npcap-feature-loopback)
 
 To update the Spanish catalog:
 

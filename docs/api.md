@@ -24,6 +24,8 @@ The core, capture readers and headless CLI can be used without Qt. The desktop's
 
 Frame.data is immutable. Span.start is zero-based and Span.end is exclusive. A missing span means the field lacks a verified physical mapping. Capture timestamps use nanoseconds relative to the Unix epoch. A Simple Packet Block may have no timestamp. A captured length can be smaller than the original wire length. Checksum results report valid, invalid or unavailable. Cryptographic integrity is outside this API.
 
+`resize_udp_payload(frame, replacement)` in `polymorph.core.editing` creates a derived frame from a complete UDP datagram with an ordinary IPv4 or IPv6 header. It recomputes IP and UDP lengths and verifies the supported checksums. The returned frame retains the timestamp and link type and receives a derived-data comment when it has a timestamp. Export it with `export_capture(path, (derived,))` using a PCAPNG path. The original interface metadata and capture observations belong to the source frame.
+
 `Frame.capture` holds capture provenance. It contains packet comments, flags and a reported drop count when present. Its optional interface record describes the source section and interface index, snapshot length, description, comments and FCS length. PCAPNG export preserves supported options and can renumber interfaces. `export_capture(path, frames, allow_metadata_loss=True)` permits dropping supported PCAPNG-only options when writing classic PCAP. An explicitly recorded, byte-aligned FCS maps to a span when the captured frame is complete. `validate` checks and can repair a recorded four-byte Ethernet CRC. Other FCS formats produce an unavailable result.
 
 ## Capture statistics and TCP previews
@@ -38,6 +40,7 @@ Frame.data is immutable. Span.start is zero-based and Span.end is exclusive. A m
 
 Live audit records can include the client and service `AuditConnection` objects. `correlate_audit_packets(packets, connections)` in `polymorph.core.audit_correlation` accepts frame number, capture timestamp and decoded flow key triples. The result is a set of candidate original frame numbers based on endpoint and time agreement. Redacted audit reports omit socket endpoints. [Correlation behavior](http-audit.md#find-the-captured-tcp-packets)
 
+`verify_http_payload(frames, source, destination, wire)` compares a recorded direction's bounded `WireDigest` with the reassembled capture bytes. It returns physical TCP contributions only for a complete match. `AuditConfig(service_tls=True, service_ca=path, target_port=port)` verifies the fixed localhost identity against a PEM file. Omit the CA path for system trust. The TLS service direction has no cleartext wire digest. [Local service TLS](http-audit.md#use-tls-to-the-service)
 ## Passive neighbor audit
 
 `audit_neighbors(frames)` in `polymorph.core.neighbor_audit` consumes original frames in capture order. It returns explicit Ethernet ARP and IPv6 NDP address claims grouped by capture source and ordered VLAN stack, plus findings with physical evidence spans. `export_neighbor_audit(path, report)` writes version 1 JSON atomically. Each binding and finding uses a zero-based index into the shared `scopes` array. [Evidence scope](network-audit.md#evidence-scope)

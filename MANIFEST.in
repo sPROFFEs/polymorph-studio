@@ -4,6 +4,6 @@ recursive-include docs/images *.png
 include packaging/THIRD_PARTY.md packaging/build.py packaging/constraints.txt
 include packaging/desktop.py packaging/release.py
 include polymorph/gui/es.ts
-recursive-include tests *.py
+recursive-include tests *.py *.pem
 prune packaging/redistribution
 prune polymorph/spoofs

@@ -2,6 +2,53 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="es">
     <context>
+        <name>ByteInterpreter</name>
+        <message>
+            <source>Integers at the selection start</source>
+            <translation>Enteros al inicio de la selección</translation>
+        </message>
+        <message>
+            <source>Bits</source>
+            <translation>Bits</translation>
+        </message>
+        <message>
+            <source>Big-endian unsigned</source>
+            <translation>Big-endian sin signo</translation>
+        </message>
+        <message>
+            <source>Little-endian unsigned</source>
+            <translation>Little-endian sin signo</translation>
+        </message>
+        <message>
+            <source>Big-endian signed</source>
+            <translation>Big-endian con signo</translation>
+        </message>
+        <message>
+            <source>Little-endian signed</source>
+            <translation>Little-endian con signo</translation>
+        </message>
+        <message>
+            <source>Binary and text representations</source>
+            <translation>Representaciones binarias y de texto</translation>
+        </message>
+        <message>
+            <source>Select a contiguous byte range in the Hex Editor.</source>
+            <translation>Selecciona un rango continuo de bytes en el editor hexadecimal.</translation>
+        </message>
+        <message>
+            <source>Working copy · offset %1 · %2 bytes</source>
+            <translation>Copia de trabajo · desplazamiento %1 · %2 bytes</translation>
+        </message>
+        <message>
+            <source>Text and binary preview limited to the first 64 bytes.</source>
+            <translation>La vista de texto y binario se limita a los primeros 64 bytes.</translation>
+        </message>
+        <message>
+            <source>Binary</source>
+            <translation>Binario</translation>
+        </message>
+    </context>
+    <context>
         <name>BytesPanel</name>
         <message>
             <source>Packet bytes</source>
@@ -10,10 +57,6 @@
         <message>
             <source>Hexadecimal</source>
             <translation>Hexadecimal</translation>
-        </message>
-        <message>
-            <source>Encoding used when replacing selected bytes</source>
-            <translation>Codificación para sustituir los bytes seleccionados</translation>
         </message>
         <message>
             <source>Replace…</source>
@@ -50,6 +93,14 @@
         <message>
             <source>Invalid replacement</source>
             <translation>Sustitución no válida</translation>
+        </message>
+        <message>
+            <source>Encoding used for byte cells and the selection editor</source>
+            <translation>Codificación para las celdas y la edición de la selección</translation>
+        </message>
+        <message>
+            <source>Type in a byte cell or press F2 to edit. Enter commits and Esc cancels.</source>
+            <translation>Escribe en una celda o pulsa F2 para editar. Intro confirma y Esc cancela.</translation>
         </message>
     </context>
     <context>
@@ -1352,10 +1403,6 @@
             <translation>Deteniendo captura…</translation>
         </message>
         <message>
-            <source>Stop capture before filtering a complete workspace.</source>
-            <translation>Detén la captura antes de filtrar todo el espacio de trabajo.</translation>
-        </message>
-        <message>
             <source>Filter applied</source>
             <translation>Filtro aplicado</translation>
         </message>
@@ -1798,6 +1845,58 @@
         <message>
             <source>Export provisioning audit…</source>
             <translation>Exportar auditoría de configuración de red…</translation>
+        </message>
+        <message>
+            <source>Byte Interpreter</source>
+            <translation>Intérprete de bytes</translation>
+        </message>
+        <message>
+            <source>Export Packet with New UDP Payload…</source>
+            <translation>Exportar paquete con nueva carga UDP…</translation>
+        </message>
+        <message>
+            <source>Export a derived IPv4 or IPv6 UDP frame with adjusted lengths and checksums</source>
+            <translation>Exportar una trama UDP derivada de IPv4 o IPv6 con longitudes y sumas de comprobación ajustadas</translation>
+        </message>
+        <message>
+            <source>Filter snapshot · %1 of %2 frames scanned</source>
+            <translation>Instantánea del filtro · %1 de %2 tramas analizadas</translation>
+        </message>
+        <message>
+            <source>Reapply the filter to include later packets.</source>
+            <translation>Vuelve a aplicar el filtro para incluir los paquetes posteriores.</translation>
+        </message>
+        <message>
+            <source>Derived UDP packet</source>
+            <translation>Paquete UDP derivado</translation>
+        </message>
+        <message>
+            <source>Enter the full UDP payload in hexadecimal. The output is a new PCAPNG.</source>
+            <translation>Introduce la carga UDP completa en hexadecimal. El resultado se guarda en un PCAPNG nuevo.</translation>
+        </message>
+        <message>
+            <source>Export Derived UDP Packet</source>
+            <translation>Exportar paquete UDP derivado</translation>
+        </message>
+        <message>
+            <source>Choose a path different from the source capture or session.</source>
+            <translation>Elige una ruta distinta de la captura o sesión original.</translation>
+        </message>
+        <message>
+            <source>The hexadecimal input exceeds the UDP payload limit.</source>
+            <translation>La entrada hexadecimal supera el límite de la carga UDP.</translation>
+        </message>
+        <message>
+            <source>Include interface names and the configuration path</source>
+            <translation>Incluir nombres de interfaces y la ruta de configuración</translation>
+        </message>
+        <message>
+            <source>These details may identify this machine or user account.</source>
+            <translation>Estos datos pueden identificar el equipo o la cuenta de usuario.</translation>
+        </message>
+        <message>
+            <source>Full report</source>
+            <translation>Informe completo</translation>
         </message>
     </context>
     <context>
@@ -2265,6 +2364,110 @@
         <message>
             <source>Both TCP connections</source>
             <translation>Ambas conexiones TCP</translation>
+        </message>
+        <message>
+            <source>Verify TLS to the local service</source>
+            <translation>Verificar TLS hacia el servicio local</translation>
+        </message>
+        <message>
+            <source>Requires a certificate valid for localhost. The client URL uses HTTP.</source>
+            <translation>Requiere un certificado válido para localhost. La URL del cliente usa HTTP.</translation>
+        </message>
+        <message>
+            <source>System trust store</source>
+            <translation>Almacén de confianza del sistema</translation>
+        </message>
+        <message>
+            <source>Service CA certificate file</source>
+            <translation>Archivo del certificado de la CA del servicio</translation>
+        </message>
+        <message>
+            <source>Browse…</source>
+            <translation>Examinar…</translation>
+        </message>
+        <message>
+            <source>Verified HTTP payload</source>
+            <translation>Carga HTTP verificada</translation>
+        </message>
+        <message>
+            <source>Connection</source>
+            <translation>Conexión</translation>
+        </message>
+        <message>
+            <source>Message</source>
+            <translation>Mensaje</translation>
+        </message>
+        <message>
+            <source>Frame</source>
+            <translation>Trama</translation>
+        </message>
+        <message>
+            <source>Frame offset</source>
+            <translation>Desplazamiento en la trama</translation>
+        </message>
+        <message>
+            <source>Bytes</source>
+            <translation>Bytes</translation>
+        </message>
+        <message>
+            <source>Open verified bytes</source>
+            <translation>Abrir bytes verificados</translation>
+        </message>
+        <message>
+            <source>Open the selected frame and highlight the matching TCP payload bytes</source>
+            <translation>Abrir la trama seleccionada y resaltar los bytes coincidentes de la carga TCP</translation>
+        </message>
+        <message>
+            <source>Exchange details</source>
+            <translation>Detalles del intercambio</translation>
+        </message>
+        <message>
+            <source>Capture evidence</source>
+            <translation>Evidencia de la captura</translation>
+        </message>
+        <message>
+            <source>Trusted CA (PEM)</source>
+            <translation>CA de confianza (PEM)</translation>
+        </message>
+        <message>
+            <source>Select a trusted CA certificate</source>
+            <translation>Selecciona un certificado de CA de confianza</translation>
+        </message>
+        <message>
+            <source>The local service uses verified TLS.</source>
+            <translation>El servicio local utiliza TLS verificado.</translation>
+        </message>
+        <message>
+            <source>Certificate verification failed. Check the trusted CA and localhost identity.</source>
+            <translation>Falló la verificación del certificado. Comprueba la CA de confianza y la identidad localhost.</translation>
+        </message>
+        <message>
+            <source>A verified TLS connection to the local service was not established.</source>
+            <translation>No se estableció una conexión TLS verificada con el servicio local.</translation>
+        </message>
+        <message>
+            <source>Service TLS</source>
+            <translation>TLS del servicio</translation>
+        </message>
+        <message>
+            <source>%1 of %2 recorded HTTP directions verified from capture bytes.</source>
+            <translation>Se verificaron %1 de %2 sentidos HTTP registrados con los bytes de la captura.</translation>
+        </message>
+        <message>
+            <source>This exchange has no complete HTTP directions for byte verification.</source>
+            <translation>Este intercambio no tiene sentidos HTTP completos para verificar sus bytes.</translation>
+        </message>
+        <message>
+            <source>The remaining frames are endpoint and time candidates.</source>
+            <translation>Las demás tramas coinciden por extremos y tiempo.</translation>
+        </message>
+        <message>
+            <source>Response</source>
+            <translation>Respuesta</translation>
+        </message>
+        <message>
+            <source>Request</source>
+            <translation>Solicitud</translation>
         </message>
     </context>
     <context>

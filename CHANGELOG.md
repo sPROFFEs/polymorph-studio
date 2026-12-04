@@ -9,6 +9,9 @@
 - Added sortable endpoint and protocol statistics, an interactive packet and wire-byte timeline, and JSON statistics export. TCP previews now link captured payload ranges back to physical frame bytes.
 - Added authenticated HTTP/1.1 audit of explicitly configured clients and a fixed loopback service. The desktop shows bounded exchange history, optional memory-only body previews and redacted export, with cancellation of in-flight exchanges.
 - Linked HTTP audit exchanges to candidate TCP frames using observed socket endpoints and capture timestamps. Added a manual release verification run and checksum validation before draft publication.
+- Added byte-verified HTTP evidence in TCP captures, with navigation to the frame spans contributing verified bytes. The local service can use TLS with a verified localhost certificate.
+- Added inline hexadecimal and ASCII editing, a Byte Interpreter for selected working-copy bytes, and derived UDP PCAPNG export with recalculated lengths and checksums.
+- Enabled display-filter snapshots while passive capture continues. Diagnostic reports can optionally include interface names and the configuration path.
 - Added passive Ethernet neighbor auditing for ARP and IPv6 NDP, capture-scoped MAC claim findings, original frame evidence, and headless JSON export.
 - Added passive gateway and DNS auditing for DHCPv4 and IPv6 Router Advertisements, with configuration variants, byte navigation and JSON export.
 - Enabled tagged releases of the verified Python wheel and source distribution with SHA-256 checksums. Approved desktop archives can be attached to the same release.

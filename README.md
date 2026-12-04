@@ -10,15 +10,17 @@ The capture provenance view shows the source interface, a packet comment from th
 
 The traffic timeline shows a selected interval and its matching packets from a synthetic capture opened in the running application. [Traffic timeline screenshot](docs/images/traffic-timeline.png)
 
+The Byte Interpreter shows signed and unsigned integers in both byte orders alongside binary and text previews of the selected bytes. [Byte Interpreter screenshot](docs/images/byte-interpreter.png)
+
 ## What you can do
 
 - Open PCAP and PCAPNG without elevated privileges. Inspect an immutable frame and its byte ranges, including Ethernet, VLAN, ARP, Linux cooked, loopback and raw IP layouts plus common IPv4/IPv6 transport headers.
 - Inspect imported packet comments, capture interface provenance, drop counts and recorded FCS information. Search packet comments alongside workspace notes. PCAPNG export and SQLite sessions retain supported provenance.
-- Search captured bytes by text, hex or field. With TShark, apply Wireshark display expressions, complete field names inside an expression and request either frame-level dissection or a two-pass dissection using the capture context. Configure and validate per-interface BPF separately when capturing passively with dumpcap.
-- Audit traffic in line from a deliberately configured HTTP/1.1 client. Polymorph forwards requests to a fixed local service, shows exchange metadata, and finds candidate TCP frames in a simultaneous or imported capture. [Local HTTP audit guide](docs/http-audit.md)
+- Search captured bytes by text, hex or field. With TShark, apply Wireshark display expressions, complete field names inside an expression and request either frame-level dissection or a two-pass dissection using the capture context. During passive capture, filters use a snapshot and can be reapplied while capture continues. Configure and validate per-interface BPF separately with dumpcap.
+- Audit traffic in line from a deliberately configured HTTP/1.1 client. Polymorph supports verified TLS to the fixed local service, displays exchange metadata, identifies candidate TCP frames and verifies complete cleartext directions against captured payload bytes. [Local HTTP audit guide](docs/http-audit.md)
 - Inventory captured ARP and IPv6 NDP address claims, compare MAC changes by interface and VLAN, and open the original bytes for each observation. [Neighbor Audit guide](docs/network-audit.md)
 - Review advertised gateways and DNS servers in DHCPv4 replies and IPv6 Router Advertisements, with configuration variants and packet evidence. [Provisioning Audit guide](docs/network-audit.md#advertised-gateways-and-dns)
-- Edit bytes or typed fields in a fixed-size working copy. Compare edits, undo or restore changes, and validate selected network and transport checksums. Export originals or a new capture containing working copies.
+- Edit bytes directly in hex or ASCII, or edit typed fields in a fixed-size working copy. The Byte Interpreter decodes signed and unsigned integers, binary and text for the selected range. Export working copies or derive a separate PCAPNG frame with a resized UDP payload and updated lengths and checksums.
 - Generate protocol definitions from selected frames, import classic layout JSON, and edit or reorder layers and fields visually. Compare dynamic layouts across samples, review constant, changed or missing byte ranges, jump to a field in a chosen frame, and export the comparison as JSON.
 - Edit and simulate grouped classification rules with type-aware operators. Inspect payload encodings and group frames by protocol or conversation.
 - Explore sortable endpoint, protocol and conversation statistics or filter packets from a traffic timeline. Export a full statistics report as JSON or conversation statistics as CSV. Follow a TCP direction and jump from a preview range to the bytes contributed by its source frame.
@@ -52,7 +54,7 @@ See the [Wireshark downloads](https://www.wireshark.org/download.html), [Wiresha
 
 1. Use **File → Open Capture** and choose a PCAP or PCAPNG. Select a frame, then a field in **Packet Inspector**. The editor highlights the corresponding bytes.
 2. Use **Hex search** or **Field search** to narrow the list. For full Wireshark expressions select **TShark display filter**. **Capture → Interfaces** configures a BPF filter for future passive capture. Use **Validate BPF** to check the expression against the link type of each selected interface.
-3. For an edit, select bytes and use **Replace…**, or open **Window → Packet Editor** and edit the selected field. Use **Analyze → Compare Original and Working Copy** and **Analyze → Validate Structure and Checksums** to review the result.
+3. For an edit, type into a byte cell or press **F2**. Use **Replace…** for a range, or open **Window → Packet Editor** for typed fields. **Window → Byte Interpreter** shows integers in both byte orders and text representations. Use **Analyze → Compare Original and Working Copy** and **Analyze → Validate Structure and Checksums** to review the result.
 4. Choose **Analyze → Generate Protocol Template** to begin a field definition. Edit a layer or field with a double-click in **Protocol Builder**. Select capture rows and use **Test samples**. In the results, choose a frame and double-click a field or byte region to show its bytes. For rule simulation open **Window → Rule Builder**. Double-click a rule, group or condition to edit it, then use **Simulate capture** to see matches.
 5. Use **Analyze → Endpoints and Conversations** to compute statistics for the workspace. In **Timeline**, switch between frames and wire bytes and select an interval to filter its packets. In **Conversations**, choose a TCP direction and use **Show source frame** to highlight the selected contribution.
 6. Save a project through **File → Save Session**. **Export Capture** writes original frames. **Export Working Copies** writes edited bytes for frames with changes. Press **F1** for offline help.
@@ -63,6 +65,7 @@ The core also provides commands without a GUI installation:
     polymorph inspect capture.pcapng --display-filter "udp.dstport == 53"
     polymorph template capture.pcapng --number 12
     polymorph convert input.pcap output.pcapng
+    polymorph resize-udp input.pcapng derived.pcapng --number 12 --payload-hex "01 02 03"
     polymorph doctor
 
 ## Executables and releases
@@ -81,9 +84,13 @@ PCAPNG export preserves frame bytes, wire lengths, timestamps at nanosecond prec
 
 Frame-level TShark details use the selected frame alone and map fields when the physical bytes can be verified. **Analyze → Dissect Selected Frame in Capture Context** uses a two-pass capture snapshot and displays dissector-dependent reassembly details. Context fields are read-only and have no byte mapping.
 
+When a display filter is applied during capture, packets added after the snapshot stay out of the results until the filter is reapplied or cleared. While updates are paused, the snapshot contains packets already visible to the workspace model.
+
+**File → Export Packet with New UDP Payload** creates a single derived PCAPNG frame from the selected working copy. It handles complete IPv4 and IPv6 datagrams with ordinary headers, preserves the link layout and recomputes IP and UDP lengths and supported checksums. IPv4 options, IP fragments, IPv6 extension headers, recorded FCS and unknown link trailers are outside this editor's scope. Application data and its integrity checks remain the user's responsibility.
+
 Capture Statistics counts original wire bytes from the frames in the workspace snapshot. The table uses the addresses and highest protocol decoded by the built-in decoder. The timeline groups timestamped frames into up to 72 intervals and lists untimestamped frames separately. Run the analysis again to update a live snapshot. The independent TCP preview works on one direction and uses up to 1 MiB of output. It preserves gaps, reports conflicting overlaps and maps each displayed contribution to original frame bytes. Endpoint reuse without a visible handshake can still make a capture ambiguous.
 
-**Intercept → Local HTTP Audit** is an explicit IPv4 loopback reverse proxy. It operates on HTTP messages from clients configured to use its URL and token. Transparent routing, TLS decryption and live packet replacement are unavailable. [Scope and proposed extensions](docs/http-audit.md)
+**Intercept → Local HTTP Audit** is an explicit IPv4 loopback reverse proxy. It accepts token-authenticated HTTP clients and can verify TLS to a service with a certificate for `localhost`. Byte verification applies to complete cleartext directions. [Scope and protocol bounds](docs/http-audit.md)
 
 See [the roadmap](ROADMAP.md) for verified features, platform checks and remaining work.
 

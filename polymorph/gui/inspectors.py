@@ -2,8 +2,8 @@
 
 import base64
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt, Signal
-from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QRegularExpression, Qt, Signal
+from PySide6.QtGui import QRegularExpressionValidator, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QStackedWidget,
+    QStyledItemDelegate,
     QTableView,
     QTreeView,
     QVBoxLayout,
@@ -205,13 +206,46 @@ class PacketTree(QTreeView):
         menu.exec(self.viewport().mapToGlobal(point))
 
 
+class HexByteDelegate(QStyledItemDelegate):
+    def __init__(self, mode: QComboBox, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.mode = mode
+
+    def createEditor(self, parent, _option, _index):
+        editor = QLineEdit(parent)
+        ascii_mode = self.mode.currentData() == "ascii"
+        editor.setProperty("asciiByte", ascii_mode)
+        editor.setFrame(False)
+        editor.setMaxLength(1 if ascii_mode else 2)
+        editor.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pattern = r"[\x20-\x7e]" if ascii_mode else "[0-9A-Fa-f]{2}"
+        editor.setValidator(QRegularExpressionValidator(QRegularExpression(pattern), editor))
+        return editor
+
+    def setEditorData(self, editor, index):
+        value = index.data(Qt.ItemDataRole.EditRole)
+        if editor.property("asciiByte"):
+            editor.setText(chr(value) if 32 <= value < 127 else "")
+        else:
+            editor.setText(f"{value:02X}")
+        editor.selectAll()
+
+    def setModelData(self, editor, model, index):
+        if editor.hasAcceptableInput():
+            text = editor.text()
+            value = text.encode("ascii") if editor.property("asciiByte") else bytes.fromhex(text)
+            model.setData(index, value)
+
+
 class BytesPanel(QWidget):
     byte_selected = Signal(int)
+    range_changed = Signal(object)
     edited = Signal()
 
     def __init__(self) -> None:
         super().__init__()
         self.model = HexModel()
+        self.model.byte_edited.connect(self.edited)
         self.editable = True
         self.table = QTableView()
         self.table.setModel(self.model)
@@ -219,7 +253,7 @@ class BytesPanel(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.table.selectionModel().currentChanged.connect(self.byte_changed)
-        self.table.doubleClicked.connect(lambda _index: self.edit_bytes())
+        self.table.selectionModel().selectionChanged.connect(self.update_selection)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(0, 78)
         for column in range(1, 17):
@@ -230,7 +264,16 @@ class BytesPanel(QWidget):
         self.mode = QComboBox()
         self.mode.addItem(self.tr("Hexadecimal"), "hex")
         self.mode.addItem("ASCII", "ascii")
-        self.mode.setToolTip(self.tr("Encoding used when replacing selected bytes"))
+        self.mode.setToolTip(self.tr("Encoding used for byte cells and the selection editor"))
+        self.table.setItemDelegate(HexByteDelegate(self.mode, self.table))
+        self.table.setEditTriggers(
+            QAbstractItemView.EditTrigger.DoubleClicked
+            | QAbstractItemView.EditTrigger.EditKeyPressed
+            | QAbstractItemView.EditTrigger.AnyKeyPressed
+        )
+        self.table.setToolTip(
+            self.tr("Type in a byte cell or press F2 to edit. Enter commits and Esc cancels.")
+        )
         self.edit = QPushButton(self.tr("Replace…"))
         self.edit.clicked.connect(self.edit_bytes)
         self.edit.setToolTip(self.tr("Replace the selected bytes"))
@@ -257,12 +300,14 @@ class BytesPanel(QWidget):
     def set_editable(self, enabled: bool) -> None:
         if self.editable != enabled:
             self.editable = enabled
+            self.model.editable = enabled
             self.update_selection()
 
     def reset(self, working) -> None:
         self.model.reset(working)
         self.selection.clear()
         self.edit.setEnabled(False)
+        self.range_changed.emit(None)
 
     def offset(self, index):
         if not index.isValid():
@@ -300,7 +345,6 @@ class BytesPanel(QWidget):
         offset = self.offset(current)
         if offset is not None:
             self.byte_selected.emit(offset)
-            self.update_selection()
 
     def show_span(self, span: Span) -> None:
         if not span.size:
@@ -325,10 +369,10 @@ class BytesPanel(QWidget):
         )
         index = self.model.index(span.start // 16, span.start % 16 + 1)
         self.table.scrollTo(index, QAbstractItemView.ScrollHint.EnsureVisible)
-        self.update_selection()
 
     def update_selection(self) -> None:
         span = self.selected_span()
+        self.range_changed.emit(span)
         self.edit.setEnabled(self.editable and span is not None and span.size <= 65_536)
         if span is None:
             self.selection.clear()

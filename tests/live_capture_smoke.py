@@ -1,5 +1,6 @@
-"""Opt-in integration smoke test for an isolated Linux loopback interface."""
+"""Opt-in passive capture smoke test for Linux loopback and Windows Npcap."""
 
+import platform
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -9,30 +10,33 @@ from queue import Empty, Queue
 from threading import Event, Thread
 
 from polymorph.backends.http_audit import LOOPBACK, AuditConfig, LocalHttpAudit
-from polymorph.backends.wireshark import PassiveCapture, validate_capture_filter
-from polymorph.core.analysis import flow_key
-from polymorph.core.audit_correlation import correlate_audit_packets
+from polymorph.backends.wireshark import PassiveCapture, interfaces, validate_capture_filter
+from polymorph.core.analysis import FlowKey, flow_key
+from polymorph.core.audit_correlation import (
+    AuditConnection,
+    correlate_audit_packets,
+    verify_http_payload,
+)
 from polymorph.core.decode import decode
 from polymorph.core.frames import Frame
 
 
-def main() -> None:
+def check_udp(devices: tuple[str, ...]) -> None:
     payload = b"polymorph-loopback-smoke"
     finished = Event()
     received = {}
-    interfaces = ("lo", "any")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
         expression = f"udp dst port {port}"
-        validate_capture_filter(interfaces, expression)
+        validate_capture_filter(devices, expression)
         try:
-            validate_capture_filter(("lo",), "udp = syntax_error")
+            validate_capture_filter(devices[:1], "udp = syntax_error")
         except RuntimeError:
             pass
         else:
             raise AssertionError("dumpcap accepted an invalid capture filter")
-        capture = PassiveCapture(interfaces, expression)
+        capture = PassiveCapture(devices, expression)
 
         def produce() -> None:
             try:
@@ -49,7 +53,7 @@ def main() -> None:
                 raise AssertionError("Capture delivered a frame outside the requested BPF filter")
             if view.payload is not None and view.payload.read(frame.data) == payload:
                 received[frame.interface] = frame
-                if all(name in received for name in interfaces):
+                if all(name in received for name in devices):
                     finished.set()
 
         thread = Thread(target=produce, daemon=True)
@@ -59,16 +63,18 @@ def main() -> None:
         finally:
             finished.set()
             thread.join(timeout=3)
-    if set(received) != set(interfaces) or capture.process is not None:
+    if set(received) != set(devices) or capture.process is not None:
         raise AssertionError(
             f"Expected both loopback capture interfaces and a reaped helper: {list(received)}"
         )
-    if len({frame.link_type for frame in received.values()}) != 2:
+    if len(devices) > 1 and len({frame.link_type for frame in received.values()}) != len(devices):
         raise AssertionError("The PCAPNG stream should retain both capture link types")
-    print("BPF preflight, capture on lo and any, mixed link types, and helper shutdown passed.")
+    if platform.system() == "Windows" and received[devices[0]].link_type != 0:
+        raise AssertionError("Npcap loopback should supply the DLT_NULL link type")
+    print("BPF preflight, passive loopback capture, and helper shutdown passed.")
 
 
-def correlate_http_audit() -> None:
+def correlate_http_audit(interface: str) -> None:
     class LocalService(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(204)
@@ -96,10 +102,11 @@ def correlate_http_audit() -> None:
                     raise AssertionError("The audit listener did not become ready")
                 time.sleep(0.01)
             capture = PassiveCapture(
-                ("lo",), f"tcp and (port {port} or port {service.server_port})"
+                (interface,), f"tcp and (port {port} or port {service.server_port})"
             )
             capture_task = workers.submit(capture.run, frames.put)
-            packets = []
+            packets: list[tuple[int, int | None, FlowKey | None]] = []
+            originals: dict[int, Frame] = {}
             records = []
             while time.monotonic() < deadline:
                 if capture_task.done():
@@ -120,6 +127,7 @@ def correlate_http_audit() -> None:
                         frame = frames.get_nowait()
                     except Empty:
                         break
+                    originals[frame.number] = frame
                     packets.append(
                         (frame.number, frame.timestamp_ns, flow_key(decode(frame, False)))
                     )
@@ -130,15 +138,12 @@ def correlate_http_audit() -> None:
                         client_leg
                         and service_leg
                         and all(
-                            correlate_audit_packets(packets, (leg,))
-                            for leg in (client_leg, service_leg)
+                            verify_leg(packets, originals, leg) for leg in (client_leg, service_leg)
                         )
                     ):
-                        print(
-                            "HTTP audit correlated both TCP connections in a real loopback capture."
-                        )
+                        print("HTTP audit verified all four directions in a real loopback capture.")
                         return
-            raise AssertionError("The audit did not correlate both TCP connections")
+            raise AssertionError("The audit did not verify both TCP connections")
         finally:
             if capture:
                 capture.stop()
@@ -150,6 +155,31 @@ def correlate_http_audit() -> None:
                 capture_task.result(timeout=3)
 
 
+def verify_leg(
+    packets: list[tuple[int, int | None, FlowKey | None]],
+    originals: dict[int, Frame],
+    leg: AuditConnection,
+) -> bool:
+    found = correlate_audit_packets(packets, (leg,))
+    frames = [originals[number] for number, _, _ in packets if number in found]
+    return bool(
+        leg.request
+        and leg.response
+        and verify_http_payload(frames, leg.source, leg.destination, leg.request)
+        and verify_http_payload(frames, leg.destination, leg.source, leg.response)
+    )
+
+
 if __name__ == "__main__":
-    main()
-    correlate_http_audit()
+    if platform.system() == "Windows":
+        devices = tuple(
+            device.name
+            for device in interfaces()
+            if device.name.casefold().endswith(r"\npf_loopback")
+        )
+        if len(devices) != 1:
+            raise SystemExit("Install compatible Npcap and expose its loopback capture adapter.")
+    else:
+        devices = ("lo", "any")
+    check_udp(devices)
+    correlate_http_audit(devices[0])

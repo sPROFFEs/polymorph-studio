@@ -3,7 +3,84 @@
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address
 
-from polymorph.core.frames import ByteOrder, Span
+from polymorph.core.capture_metadata import CaptureMetadata
+from polymorph.core.decode import decode
+from polymorph.core.frames import ByteOrder, Frame, Span
+from polymorph.core.validation import validate, with_data
+
+MAX_UDP_PAYLOAD = 65527
+
+
+def udp_payload_for_resize(frame: Frame) -> tuple[Span, Span, Span]:
+    """Return the physical IP, UDP and payload spans for a supported complete frame."""
+    if len(frame.data) != frame.wire_length or frame.capture.fcs_bits:
+        raise ValueError("UDP resizing requires a complete frame without a recorded FCS")
+    info = decode(frame)
+    layers = {field.name: field.span for field in info.fields}
+    ip = layers.get("ip") or layers.get("ipv6")
+    udp = layers.get("udp")
+    payload = info.payload
+    header_size = 20 if "ip" in layers else 40
+    if (
+        "error" in layers
+        or ip is None
+        or udp is None
+        or payload is None
+        or ip.size != header_size
+        or udp.start != ip.end
+    ):
+        raise ValueError(
+            "UDP resizing supports unfragmented IPv4 or IPv6 without options or extensions"
+        )
+    ip_offset = ip.start + (2 if header_size == 20 else 4)
+    udp_length = int.from_bytes(frame.data[udp.start + 4 : udp.start + 6], "big")
+    ip_length = int.from_bytes(frame.data[ip_offset : ip_offset + 2], "big")
+    if ip_length != udp_length + (20 if header_size == 20 else 0) or udp_length != 8 + payload.size:
+        raise ValueError("The IP and UDP lengths disagree with the captured payload")
+    padding = frame.data[payload.end :]
+    if padding and (frame.link_type != 1 or len(frame.data) != 60 or any(padding)):
+        raise ValueError("The UDP datagram has unsupported link padding or a trailer")
+    return ip, udp, payload
+
+
+def resize_udp_payload(frame: Frame, replacement: bytes) -> Frame:
+    """Create a derived frame with new IP/UDP lengths and verified checksums."""
+    ip, udp, payload = udp_payload_for_resize(frame)
+    ipv4 = ip.size == 20
+    if len(replacement) > MAX_UDP_PAYLOAD - (20 if ipv4 else 0):
+        raise ValueError("The UDP payload exceeds the IP length limit")
+    udp_length = 8 + len(replacement)
+    ip_length = udp_length + (20 if ipv4 else 0)
+    data = bytearray(frame.data[: payload.start])
+    ip_offset = ip.start + (2 if ipv4 else 4)
+    data[ip_offset : ip_offset + 2] = ip_length.to_bytes(2, "big")
+    data[udp.start + 4 : udp.start + 6] = udp_length.to_bytes(2, "big")
+    data.extend(replacement)
+    if frame.link_type == 1 and len(data) < 60:
+        data.extend(bytes(60 - len(data)))
+    comments = (
+        (f"Derived from frame {frame.number} with a replaced UDP payload.",)
+        if frame.timestamp_ns is not None
+        else ()
+    )
+    derived = Frame(
+        frame.number,
+        frame.timestamp_ns,
+        frame.link_type,
+        len(data),
+        bytes(data),
+        capture=CaptureMetadata(comments=comments),
+    )
+    fixed, _ = validate(derived, fix=True)
+    derived = with_data(derived, fixed)
+    checks = {item.name: item.valid for item in validate(derived)[1]}
+    if (
+        checks.get("Structure") is not True
+        or checks.get("UDP") is not True
+        or (ipv4 and checks.get("IPv4 header") is not True)
+    ):
+        raise ValueError("The derived frame did not pass IP and UDP validation")
+    return derived
 
 
 def field_value(raw: bytes, kind: str, order: ByteOrder = "big", mask: int | None = None) -> str:

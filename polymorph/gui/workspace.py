@@ -40,6 +40,7 @@ class Workspace:
     metadata: dict[str, object]
     path: Path | None
     limits: WorkspaceLimits
+    source: Path | None = None
 
 
 def capture_row(store: FrameStore, frame: Frame) -> Row:
@@ -50,7 +51,7 @@ def read_workspace(path: Path, session: bool, limits: WorkspaceLimits) -> Worksp
     store = FrameStore(limits)
     if not session:
         return Workspace(
-            [capture_row(store, item) for item in read_capture(path)], {}, None, limits
+            [capture_row(store, item) for item in read_capture(path)], {}, None, limits, path
         )
 
     def convert(item: Entry) -> Row:
@@ -59,7 +60,7 @@ def read_workspace(path: Path, session: bool, limits: WorkspaceLimits) -> Worksp
         return Row(entry, decode(item.frame, include_fields=False))
 
     with open_session_entries(path, limits) as (metadata, items):
-        return Workspace([convert(item) for item in items], metadata, path, limits)
+        return Workspace([convert(item) for item in items], metadata, path, limits, path)
 
 
 def capture_export_frames(

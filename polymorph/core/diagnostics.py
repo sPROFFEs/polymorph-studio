@@ -6,12 +6,15 @@ import platform
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 from polymorph import __version__
 from polymorph.backends.wireshark import command, executable, interfaces
 
 
-def diagnostics() -> dict[str, object]:
+def diagnostics(
+    *, configuration: Path | None = None, include_private: bool = False
+) -> dict[str, object]:
     result: dict[str, object] = {
         "Polymorph": __version__,
         "Python": platform.python_version(),
@@ -51,7 +54,12 @@ def diagnostics() -> dict[str, object]:
             result[tool] = "Installed; version check failed"
     if executable("dumpcap"):
         try:
-            result["Capture interface count"] = len(interfaces())
+            devices = interfaces()
+            result["Capture interface count"] = len(devices)
+            if include_private:
+                result["Capture interfaces"] = [
+                    {"name": device.name, "description": device.description} for device in devices
+                ]
             result["Capture permissions"] = (
                 "Enumeration succeeded; opening an interface may still require permission"
             )
@@ -63,6 +71,19 @@ def diagnostics() -> dict[str, object]:
         result["Passive capture"] = "Requires Wireshark dumpcap"
     if os.name == "nt":
         result["Npcap"] = "Driver compatibility is checked by dumpcap when opening an interface"
+    if configuration is not None:
+        try:
+            if configuration.is_dir():
+                state = "Available"
+            elif configuration.exists():
+                state = "Path is not a directory"
+            else:
+                state = "Directory has not been created"
+        except OSError:
+            state = "Unavailable"
+        result["Configuration directory"] = state
+        if include_private:
+            result["Configuration path"] = str(configuration)
     try:
         with tempfile.TemporaryFile() as handle:
             handle.write(b"polymorph")

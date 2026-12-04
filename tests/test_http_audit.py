@@ -1,10 +1,12 @@
 import json
 import socket
+import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from queue import Queue
 from threading import Event, Thread
 
@@ -19,8 +21,8 @@ from polymorph.backends.http_audit import (
 )
 
 
-@pytest.fixture
-def local_service():
+@contextmanager
+def running_service(context=None):
     requests = Queue()
     waiting = Event()
     release = Event()
@@ -68,6 +70,8 @@ def local_service():
             pass
 
     with ThreadingHTTPServer((LOOPBACK, 0), Service) as server:
+        if context is not None:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
         worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         worker.start()
         try:
@@ -76,6 +80,12 @@ def local_service():
             release.set()
             server.shutdown()
             worker.join(2)
+
+
+@pytest.fixture
+def local_service():
+    with running_service() as service:
+        yield service
 
 
 @contextmanager
@@ -226,6 +236,46 @@ def test_audit_cannot_bind_an_occupied_port(local_service):
     assert proxy.state().port is None and proxy.state().stopping
 
 
+@pytest.mark.parametrize(
+    ("certificate", "provide_ca", "accepted"),
+    (
+        ("localhost.pem", True, True),
+        ("localhost.pem", False, False),
+        ("wrong-host.pem", True, False),
+    ),
+)
+def test_audit_verifies_local_service_tls(certificate, provide_ca, accepted):
+    # This fixture key and CA are generated exclusively for local regression tests.
+    fixtures = Path(__file__).with_name("fixtures") / "audit-tls"
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(fixtures / certificate, fixtures / "local-key.pem")
+    with running_service(context) as (port, requests, _):
+        config = AuditConfig(
+            port, service_tls=True, service_ca=fixtures / "ca.pem" if provide_ca else None
+        )
+        with audit_session(config) as proxy:
+            status, _, reply = exchange(proxy, "GET", "/check")
+            record = audit_rows(proxy, 1)[0]
+            assert record.service_tls and record.certificate_error is (not accepted)
+            assert record.report()["service_tls"] is True
+            assert record.report()["certificate_error"] is (not accepted)
+            if accepted:
+                assert status == 200 and reply == b"response-preview-"
+                headers = requests.get(timeout=1)[2]
+                assert {name.lower(): value for name, value in headers.items()}["host"] == (
+                    f"localhost:{port}"
+                )
+                assert record.service_connection is not None
+                assert record.client_connection is not None
+                assert record.client_connection.request and record.client_connection.response
+                assert (
+                    not record.service_connection.request and not record.service_connection.response
+                )
+            else:
+                assert status == 502 and requests.empty()
+                assert record.service_connection is None
+
+
 def test_desktop_controls_local_audit_and_exports_redacted_report(
     local_service, tmp_path, monkeypatch
 ):
@@ -254,7 +304,16 @@ def test_desktop_controls_local_audit_and_exports_redacted_report(
         proxy = panel.session
         assert proxy is not None and panel.copy_token.isEnabled()
         assert panel.stop.isEnabled() and not panel.upstream.isEnabled()
-        assert exchange(proxy, "POST", "/check", b"private-payload")[0] == 200
+        listener = proxy.state().port
+        wire_request = (
+            f"POST /check HTTP/1.1\r\nHost: {LOOPBACK}:{listener}\r\n"
+            f"X-Polymorph-Audit-Token: {proxy.token}\r\nContent-Length: 15\r\n\r\n"
+        ).encode("ascii") + b"private-payload"
+        with socket.create_connection((LOOPBACK, listener), timeout=3) as client:
+            client.sendall(wire_request)
+            with client.makefile("rb") as response:
+                assert response.readline().startswith(b"HTTP/1.1 200")
+                response.read()
         assert requests.get(timeout=1)[-1] == b"private-payload"
         drain(app, lambda: panel.table.records.rowCount() == 1)
         observed = panel.table.records.rows[0]
@@ -262,12 +321,14 @@ def test_desktop_controls_local_audit_and_exports_redacted_report(
         assert "Request body preview" not in panel.details.views
         assert observed.client_connection is not None and observed.service_connection is not None
 
-        def sample(number, connection, timestamp, reverse=False):
+        def sample(number, connection, timestamp, reverse=False, payload=b""):
             source, destination = connection.source, connection.destination
             if reverse:
                 source, destination = destination, source
             data = bytes(
-                IP(src=source[0], dst=destination[0]) / TCP(sport=source[1], dport=destination[1])
+                IP(src=source[0], dst=destination[0])
+                / TCP(sport=source[1], dport=destination[1], flags="PA")
+                / payload
             )
             return Frame(number, timestamp, 101, len(data), data)
 
@@ -276,7 +337,7 @@ def test_desktop_controls_local_audit_and_exports_redacted_report(
             capture,
             (
                 sample(1, observed.client_connection, observed.started_ns - 1_000_000_000),
-                sample(2, observed.client_connection, observed.started_ns),
+                sample(2, observed.client_connection, observed.started_ns, payload=wire_request),
                 sample(3, observed.service_connection, observed.service_connection.ended_ns, True),
                 sample(4, observed.client_connection, None),
             ),
@@ -289,10 +350,16 @@ def test_desktop_controls_local_audit_and_exports_redacted_report(
             2,
             3,
         ]
+        assert panel.evidence.records.rowCount() == 1
+        assert panel.evidence_message.text().startswith("1 of 4")
+        panel.evidence_button.click()
+        drain(app, lambda: window.bytes.selected_span() is not None)
+        assert window.bytes.selected_span().read(window.working.original) == wire_request
         panel.legs.setCurrentIndex(2)
         panel.find_packets.click()
         drain(app, lambda: "audit-correlation" not in window.pending_jobs)
         assert window.proxy.rowCount() == 1 and window.proxy.index(0, 0).data() == 3
+        assert panel.evidence.records.rowCount() == 0
         panel.stop.click()
         drain(app, lambda: panel.session is None)
         assert panel.start.isEnabled() and not panel.copy_token.isEnabled()

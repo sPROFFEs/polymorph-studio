@@ -3,8 +3,10 @@
 import asyncio
 import json
 import socket
+import ssl
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from hashlib import sha256
 from pathlib import Path
 from queue import Empty, Full, Queue
 from secrets import compare_digest, token_urlsafe
@@ -15,10 +17,11 @@ from typing import TypeAlias
 import h11
 
 from polymorph.core.analysis import Endpoint
-from polymorph.core.audit_correlation import AuditConnection
+from polymorph.core.audit_correlation import MAX_HTTP_WIRE_BYTES, AuditConnection, WireDigest
 from polymorph.core.files import atomic_path
 
 LOOPBACK = "127.0.0.1"
+TLS_SERVICE_NAME = "localhost"
 TOKEN_HEADER = b"x-polymorph-audit-token"
 MAX_BODY = 1024 * 1024
 MAX_HEADERS = 16 * 1024
@@ -56,6 +59,8 @@ class AuditConfig:
     listen_port: int = 0
     timeout: int = 10
     body_previews: bool = False
+    service_tls: bool = False
+    service_ca: Path | None = None
 
     def __post_init__(self) -> None:
         if type(self.target_port) is not int or not 1 <= self.target_port <= 65535:
@@ -68,6 +73,10 @@ class AuditConfig:
             raise ValueError("The audit deadline must be between 1 and 60 seconds")
         if type(self.body_previews) is not bool:
             raise ValueError("The body preview option must be a boolean")
+        if type(self.service_tls) is not bool or (
+            self.service_ca is not None and not self.service_tls
+        ):
+            raise ValueError("A service CA can only be used with TLS")
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +94,8 @@ class AuditRecord:
     response_preview: bytes = b""
     client_connection: AuditConnection | None = None
     service_connection: AuditConnection | None = None
+    service_tls: bool = False
+    certificate_error: bool = False
 
     def report(self) -> dict[str, object]:
         return {
@@ -97,6 +108,8 @@ class AuditRecord:
             "response_size": self.response_size,
             "request_header_names": self.request_headers,
             "response_header_names": self.response_headers,
+            "service_tls": self.service_tls,
+            "certificate_error": self.certificate_error,
         }
 
 
@@ -123,11 +136,33 @@ class Rejection(Exception):
         self.status = status
 
 
-async def _next(reader: asyncio.StreamReader, connection: h11.Connection) -> Incoming:
+class WireTrace:
+    def __init__(self, *, enabled: bool = True) -> None:
+        self.size = 0
+        self.hash = sha256() if enabled else None
+
+    def add(self, data: bytes) -> None:
+        if self.hash is None:
+            return
+        self.size += len(data)
+        if self.size <= MAX_HTTP_WIRE_BYTES:
+            self.hash.update(data)
+
+    def finish(self, *, trailing: bool = False) -> WireDigest | None:
+        if self.hash is None or trailing or not 0 < self.size <= MAX_HTTP_WIRE_BYTES:
+            return None
+        return WireDigest(self.size, self.hash.digest())
+
+
+async def _next(
+    reader: asyncio.StreamReader, connection: h11.Connection, trace: WireTrace
+) -> Incoming:
     while True:
         event = connection.next_event()
         if event is h11.NEED_DATA:
-            connection.receive_data(await reader.read(4096))
+            data = await reader.read(4096)
+            trace.add(data)
+            connection.receive_data(data)
         elif isinstance(
             event,
             (
@@ -144,11 +179,18 @@ async def _next(reader: asyncio.StreamReader, connection: h11.Connection) -> Inc
             raise h11.RemoteProtocolError("Unexpected HTTP event")
 
 
-async def _send(writer: asyncio.StreamWriter, connection: h11.Connection, event: Incoming) -> None:
+async def _send(
+    writer: asyncio.StreamWriter,
+    connection: h11.Connection,
+    event: Incoming,
+    trace: WireTrace | None = None,
+) -> None:
     data = connection.send(event)
     if data:
         writer.write(data)
         await writer.drain()
+        if trace is not None:
+            trace.add(data)
 
 
 def _values(headers: HeaderList, name: bytes) -> list[bytes]:
@@ -177,10 +219,12 @@ def _names(headers: HeaderList) -> tuple[str, ...]:
     return tuple(name[:96].decode("ascii") + ("…" if len(name) > 96 else "") for name in names[:64])
 
 
-async def _body(reader: asyncio.StreamReader, connection: h11.Connection, size_error: int) -> bytes:
+async def _body(
+    reader: asyncio.StreamReader, connection: h11.Connection, size_error: int, trace: WireTrace
+) -> bytes:
     data = bytearray()
     while True:
-        event = await _next(reader, connection)
+        event = await _next(reader, connection, trace)
         if isinstance(event, h11.EndOfMessage) and not event.headers:
             return bytes(data)
         if not isinstance(event, h11.Data):
@@ -212,6 +256,18 @@ def _endpoints(writer: asyncio.StreamWriter) -> tuple[Endpoint, Endpoint] | None
     return None
 
 
+def _service_tls_context(ca_file: Path | None) -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.hostname_checks_common_name = False
+    context.set_alpn_protocols(["http/1.1"])
+    if ca_file is None:
+        context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+    else:
+        context.load_verify_locations(cafile=ca_file)
+    return context
+
+
 class LocalHttpAudit:
     """One explicitly configured, single-use server session."""
 
@@ -224,6 +280,7 @@ class LocalHttpAudit:
         self._wake: asyncio.Event | None = None
         self._clients: dict[asyncio.Task[None], asyncio.StreamWriter] = {}
         self._port: int | None = None
+        self._service_tls: ssl.SSLContext | None = None
         self._stopping = self._ran = False
         self._completed = self._rejected = self._failed = self._lost = 0
 
@@ -272,6 +329,8 @@ class LocalHttpAudit:
         try:
             if wake.is_set():
                 return
+            if self.config.service_tls:
+                self._service_tls = _service_tls_context(self.config.service_ca)
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
                 exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
                 if exclusive is not None:
@@ -343,6 +402,11 @@ class LocalHttpAudit:
         client_endpoints = _endpoints(writer)
         service_connection = None
         connection = h11.Connection(h11.SERVER, max_incomplete_event_size=MAX_HEADERS)
+        client_request, client_response = WireTrace(), WireTrace()
+        service_request = WireTrace(enabled=self._service_tls is None)
+        service_response = WireTrace(enabled=self._service_tls is None)
+        service_trailing = False
+        certificate_error = False
         method = ""
         request_headers: tuple[str, ...] = ()
         response_headers: tuple[str, ...] = ()
@@ -352,7 +416,7 @@ class LocalHttpAudit:
         outcome = "rejected"
         try:
             async with asyncio.timeout(self.config.timeout):
-                event = await _next(reader, connection)
+                event = await _next(reader, connection, client_request)
                 if isinstance(event, h11.ConnectionClosed):
                     return
                 if not isinstance(event, h11.Request):
@@ -368,16 +432,27 @@ class LocalHttpAudit:
                     and name != b"forwarded"
                     and not name.startswith(b"x-forwarded-")
                 ]
-                body = await _body(reader, connection, 413)
+                body = await _body(reader, connection, 413, client_request)
                 upstream = True
                 service_started, service_first = time_ns(), monotonic_ns()
                 upstream_reader, upstream_writer = await asyncio.open_connection(
-                    LOOPBACK, self.config.target_port, limit=MAX_HEADERS, family=socket.AF_INET
+                    LOOPBACK,
+                    self.config.target_port,
+                    limit=MAX_HEADERS,
+                    family=socket.AF_INET,
+                    ssl=self._service_tls,
+                    server_hostname=TLS_SERVICE_NAME if self._service_tls is not None else None,
                 )
                 endpoints = _endpoints(upstream_writer)
                 try:
-                    response, response_body, output = await self._forward(
-                        upstream_reader, upstream_writer, event, outgoing, body
+                    response, response_body, output, service_trailing = await self._forward(
+                        upstream_reader,
+                        upstream_writer,
+                        event,
+                        outgoing,
+                        body,
+                        service_request,
+                        service_response,
                     )
                 finally:
                     if endpoints is not None:
@@ -388,15 +463,21 @@ class LocalHttpAudit:
                         )
                     upstream_writer.transport.abort()
                 status, response_headers = response.status_code, _names(list(response.headers))
-                await _send(writer, connection, h11.Response(status_code=status, headers=output))
+                await _send(
+                    writer,
+                    connection,
+                    h11.Response(status_code=status, headers=output),
+                    client_response,
+                )
                 if response_body:
-                    await _send(writer, connection, h11.Data(data=response_body))
-                await _send(writer, connection, h11.EndOfMessage())
+                    await _send(writer, connection, h11.Data(data=response_body), client_response)
+                await _send(writer, connection, h11.EndOfMessage(), client_response)
                 outcome = "completed"
         except asyncio.CancelledError:
             writer.transport.abort()
             raise
         except (Rejection, OSError, h11.ProtocolError, ValueError) as error:
+            certificate_error = isinstance(error, ssl.SSLCertVerificationError)
             if isinstance(error, Rejection):
                 status = error.status
             elif isinstance(error, TimeoutError):
@@ -413,6 +494,18 @@ class LocalHttpAudit:
         if client_endpoints is not None:
             local, peer = client_endpoints
             client_connection = AuditConnection(peer, local, started, started + duration)
+            if outcome == "completed":
+                client_connection = replace(
+                    client_connection,
+                    request=client_request.finish(trailing=bool(connection.trailing_data[0])),
+                    response=client_response.finish(),
+                )
+        if service_connection is not None and outcome == "completed":
+            service_connection = replace(
+                service_connection,
+                request=service_request.finish(),
+                response=service_response.finish(trailing=service_trailing),
+            )
         record = AuditRecord(
             started,
             duration,
@@ -427,6 +520,8 @@ class LocalHttpAudit:
             response_body[:preview],
             client_connection,
             service_connection,
+            self.config.service_tls,
+            certificate_error,
         )
         with self._lock:
             if outcome == "completed":
@@ -447,10 +542,13 @@ class LocalHttpAudit:
         event: h11.Request,
         headers: HeaderList,
         body: bytes,
-    ) -> tuple[h11.Response, bytes, HeaderList]:
+        request_trace: WireTrace,
+        response_trace: WireTrace,
+    ) -> tuple[h11.Response, bytes, HeaderList, bool]:
+        service_host = TLS_SERVICE_NAME if self._service_tls is not None else LOOPBACK
         headers.extend(
             (
-                (b"host", f"{LOOPBACK}:{self.config.target_port}".encode("ascii")),
+                (b"host", f"{service_host}:{self.config.target_port}".encode("ascii")),
                 (b"via", b"1.1 polymorph-studio"),
                 (b"connection", b"close"),
                 (b"content-length", str(len(body)).encode("ascii")),
@@ -461,15 +559,16 @@ class LocalHttpAudit:
             writer,
             connection,
             h11.Request(method=event.method, target=event.target, headers=headers),
+            request_trace,
         )
         if body:
-            await _send(writer, connection, h11.Data(data=body))
-        await _send(writer, connection, h11.EndOfMessage())
-        response = await _next(reader, connection)
+            await _send(writer, connection, h11.Data(data=body), request_trace)
+        await _send(writer, connection, h11.EndOfMessage(), request_trace)
+        response = await _next(reader, connection, response_trace)
         for _ in range(8):
             if not isinstance(response, h11.InformationalResponse) or response.status_code == 101:
                 break
-            response = await _next(reader, connection)
+            response = await _next(reader, connection, response_trace)
         if not isinstance(response, h11.Response):
             raise h11.RemoteProtocolError("Unsupported or incomplete upstream response")
         incoming = list(response.headers)
@@ -479,7 +578,7 @@ class LocalHttpAudit:
         head_only = event.method == b"HEAD" or response.status_code == 304
         if not head_only and size and int(size[0]) > MAX_BODY:
             raise Rejection(502)
-        response_body = await _body(reader, connection, 502)
+        response_body = await _body(reader, connection, 502, response_trace)
         if response.status_code == 205 and response_body:
             raise Rejection(502)
         if response.status_code == 204:
@@ -490,7 +589,7 @@ class LocalHttpAudit:
         else:
             forwarded.append((b"content-length", str(len(response_body)).encode("ascii")))
         forwarded.append((b"connection", b"close"))
-        return response, response_body, forwarded
+        return response, response_body, forwarded, bool(connection.trailing_data[0])
 
     @staticmethod
     async def _error(writer: asyncio.StreamWriter, connection: h11.Connection, status: int) -> None:
