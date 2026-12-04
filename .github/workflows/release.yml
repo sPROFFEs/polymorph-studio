@@ -2,6 +2,7 @@ name: Release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,29 +14,58 @@ concurrency:
 jobs:
   version:
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - name: Validate semantic version
+        id: version
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          REQUESTED_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          python3 - <<'PY'
-          import os, pathlib, re, tomllib
-          tag = os.environ["RELEASE_TAG"]
-          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
-          if not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", tag) or tag != "v" + version:
-              raise SystemExit(f"Tag {tag!r} must match package version v{version}")
-          PY
+          tag=$(python3 packaging/release.py version --tag "$REQUESTED_TAG")
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
   ci:
     needs: version
     uses: ./.github/workflows/ci.yml
   binaries:
     needs: ci
     uses: ./.github/workflows/build.yml
-  publish:
-    needs: binaries
-    if: vars.BINARY_REDISTRIBUTION == 'approved'
+  prepare:
+    needs: [version, binaries]
     runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: native-verification-*
+          path: verification
+          merge-multiple: true
+      - name: Assemble verified release plan
+        run: python3 packaging/release.py prepare verification release-plan
+      - if: vars.BINARY_REDISTRIBUTION == 'approved'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: polymorph-*
+          path: archives
+          merge-multiple: true
+      - if: vars.BINARY_REDISTRIBUTION == 'approved'
+        name: Verify the downloadable archives
+        run: python3 packaging/release.py verify archives release-plan
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-plan-${{ needs.version.outputs.tag }}
+          path: release-plan
+          if-no-files-found: error
+  publish:
+    needs: [version, prepare]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.BINARY_REDISTRIBUTION == 'approved'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -44,17 +74,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          name: release-plan-${{ needs.version.outputs.tag }}
+          path: release-plan
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
           pattern: polymorph-*
-          path: release
+          path: archives
           merge-multiple: true
-      - run: python3 packaging/build.py --manifest release
-      - name: Publish archives and checksums
+      - name: Verify and publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" release/* --clobber
-          else
-            gh release create "$RELEASE_TAG" release/* --verify-tag --generate-notes --title "Polymorph $RELEASE_TAG"
-          fi
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: python3 packaging/release.py publish archives release-plan "$RELEASE_TAG" "$GITHUB_REPOSITORY"

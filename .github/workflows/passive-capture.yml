@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/passive-capture.yml'
       - 'polymorph/backends/**'
+      - 'polymorph/core/audit_correlation.py'
       - 'polymorph/core/decode.py'
       - 'polymorph/core/frames.py'
       - 'tests/live_capture_smoke.py'
@@ -27,7 +28,7 @@ jobs:
       - run: |
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
-          python -m pip install .
+          python -m pip install -c packaging/constraints.txt .
       - name: Capture loopback in an isolated network namespace
         run: |
           sudo unshare --net -- sh -c 'ip link set lo up && exec "$@"' sh "$(command -v python)" tests/live_capture_smoke.py

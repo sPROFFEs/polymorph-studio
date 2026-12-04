@@ -258,7 +258,8 @@ GLOSSARY = {
         "and send it in the X-Polymorph-Audit-Token request header. Inspect outcomes, durations, "
         "sizes and header names in the audit dock. Body previews are optional and kept in memory. "
         "The redacted report omits URLs, header values, tokens and bodies. Stop immediately closes "
-        "the listener and cancels in-flight exchanges.",
+        "the listener and cancels in-flight exchanges. With a loopback capture open, select an "
+        "exchange and use Find TCP packets to filter candidate frames by connection and time.",
     ),
     "encapsulation": (
         "Encapsulation",

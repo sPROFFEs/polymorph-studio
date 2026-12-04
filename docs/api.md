@@ -36,6 +36,8 @@ Frame.data is immutable. Span.start is zero-based and Span.end is exclusive. A m
 
 `LocalHttpAudit(AuditConfig(target_port))` in `polymorph.backends.http_audit` creates a single-use audit session. Run `run()` in a worker and read `state().port` when the listener is ready. A configured local client authenticates with the session's `token` in the `X-Polymorph-Audit-Token` header. `drain()` reads bounded batches of exchange records. `stop()` requests cancellation from another thread. Wait for the worker to exit before discarding the session. `export_audit_report(path, records)` writes version 1 JSON atomically with redacted metadata. [Scope and protocol bounds](http-audit.md)
 
+Live audit records can include the client and service `AuditConnection` objects. `correlate_audit_packets(packets, connections)` in `polymorph.core.audit_correlation` accepts frame number, capture timestamp and decoded flow key triples. The result is a set of candidate original frame numbers based on endpoint and time agreement. Redacted audit reports omit socket endpoints. [Correlation behavior](http-audit.md#find-the-captured-tcp-packets)
+
 ## Protocol definitions
 
 ProtocolTemplate.from_json(source) validates a version 1 document. Its apply(data) method resolves the field spans and values for a particular buffer. An expression may reference earlier uint fields and use signed constants, parentheses, addition, subtraction, multiplication, integer division and remainder. Fields accept uint, bytes, hex, text, ipv4, ipv6 and mac. The endian property is big or little. Numeric masks can use decimal or a hex string. Enum keys are decimal integers.

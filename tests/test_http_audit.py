@@ -145,11 +145,18 @@ def test_audit_forwards_locally_and_exports_only_redacted_metadata(local_service
         assert (
             record.request_preview == b"private-body" and "authorization" in record.request_headers
         )
+        assert record.client_connection is not None and record.service_connection is not None
+        assert record.client_connection.destination == (LOOPBACK, proxy.state().port)
+        assert record.service_connection.destination == (LOOPBACK, port)
+        assert record.client_connection.started_ns <= record.service_connection.started_ns
+        assert record.service_connection.ended_ns <= record.client_connection.ended_ns
 
         path = tmp_path / "report.json"
         export_audit_report(path, (record,))
         saved = path.read_text(encoding="utf-8")
         assert json.loads(saved)["exchanges"][0]["response_size"] == len(body)
+        assert "client_connection" not in saved and "service_connection" not in saved
+        assert LOOPBACK not in saved
         for private in (
             proxy.token,
             "private-query",
@@ -224,8 +231,11 @@ def test_desktop_controls_local_audit_and_exports_redacted_report(
 ):
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication, QFileDialog
+    from scapy.all import IP, TCP
     from test_gui import drain
 
+    from polymorph.backends.capture import export_capture
+    from polymorph.core.frames import Frame
     from polymorph.gui.window import Window
 
     port, requests, _ = local_service
@@ -247,8 +257,42 @@ def test_desktop_controls_local_audit_and_exports_redacted_report(
         assert exchange(proxy, "POST", "/check", b"private-payload")[0] == 200
         assert requests.get(timeout=1)[-1] == b"private-payload"
         drain(app, lambda: panel.table.records.rowCount() == 1)
-        assert panel.table.records.rows[0].request_size == len(b"private-payload")
+        observed = panel.table.records.rows[0]
+        assert observed.request_size == len(b"private-payload")
         assert "Request body preview" not in panel.details.views
+        assert observed.client_connection is not None and observed.service_connection is not None
+
+        def sample(number, connection, timestamp, reverse=False):
+            source, destination = connection.source, connection.destination
+            if reverse:
+                source, destination = destination, source
+            data = bytes(
+                IP(src=source[0], dst=destination[0]) / TCP(sport=source[1], dport=destination[1])
+            )
+            return Frame(number, timestamp, 101, len(data), data)
+
+        capture = tmp_path / "audit-fixture.pcapng"
+        export_capture(
+            capture,
+            (
+                sample(1, observed.client_connection, observed.started_ns - 1_000_000_000),
+                sample(2, observed.client_connection, observed.started_ns),
+                sample(3, observed.service_connection, observed.service_connection.ended_ns, True),
+                sample(4, observed.client_connection, None),
+            ),
+        )
+        assert window.open_path(capture)
+        drain(app, lambda: panel.find_packets.isEnabled())
+        panel.find_packets.click()
+        drain(app, lambda: "audit-correlation" not in window.pending_jobs)
+        assert [window.proxy.index(row, 0).data() for row in range(window.proxy.rowCount())] == [
+            2,
+            3,
+        ]
+        panel.legs.setCurrentIndex(2)
+        panel.find_packets.click()
+        drain(app, lambda: "audit-correlation" not in window.pending_jobs)
+        assert window.proxy.rowCount() == 1 and window.proxy.index(0, 0).data() == 3
         panel.stop.click()
         drain(app, lambda: panel.session is None)
         assert panel.start.isEnabled() and not panel.copy_token.isEnabled()

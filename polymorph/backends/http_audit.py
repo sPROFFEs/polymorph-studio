@@ -14,6 +14,8 @@ from typing import TypeAlias
 
 import h11
 
+from polymorph.core.analysis import Endpoint
+from polymorph.core.audit_correlation import AuditConnection
 from polymorph.core.files import atomic_path
 
 LOOPBACK = "127.0.0.1"
@@ -81,6 +83,8 @@ class AuditRecord:
     response_headers: tuple[str, ...]
     request_preview: bytes = b""
     response_preview: bytes = b""
+    client_connection: AuditConnection | None = None
+    service_connection: AuditConnection | None = None
 
     def report(self) -> dict[str, object]:
         return {
@@ -189,6 +193,23 @@ async def _body(reader: asyncio.StreamReader, connection: h11.Connection, size_e
 def _check_headers(headers: HeaderList) -> None:
     if sum(len(name) + len(value) + 4 for name, value in headers) > MAX_HEADERS:
         raise h11.RemoteProtocolError("HTTP headers exceed the audit limit")
+
+
+def _endpoints(writer: asyncio.StreamWriter) -> tuple[Endpoint, Endpoint] | None:
+    local = writer.get_extra_info("sockname")
+    remote = writer.get_extra_info("peername")
+    if (
+        isinstance(local, tuple)
+        and len(local) == 2
+        and isinstance(remote, tuple)
+        and len(remote) == 2
+        and isinstance(local[0], str)
+        and isinstance(local[1], int)
+        and isinstance(remote[0], str)
+        and isinstance(remote[1], int)
+    ):
+        return (local[0], local[1]), (remote[0], remote[1])
+    return None
 
 
 class LocalHttpAudit:
@@ -319,6 +340,8 @@ class LocalHttpAudit:
 
     async def _exchange(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         started, first = time_ns(), monotonic_ns()
+        client_endpoints = _endpoints(writer)
+        service_connection = None
         connection = h11.Connection(h11.SERVER, max_incomplete_event_size=MAX_HEADERS)
         method = ""
         request_headers: tuple[str, ...] = ()
@@ -347,7 +370,23 @@ class LocalHttpAudit:
                 ]
                 body = await _body(reader, connection, 413)
                 upstream = True
-                response, response_body, output = await self._forward(event, outgoing, body)
+                service_started, service_first = time_ns(), monotonic_ns()
+                upstream_reader, upstream_writer = await asyncio.open_connection(
+                    LOOPBACK, self.config.target_port, limit=MAX_HEADERS, family=socket.AF_INET
+                )
+                endpoints = _endpoints(upstream_writer)
+                try:
+                    response, response_body, output = await self._forward(
+                        upstream_reader, upstream_writer, event, outgoing, body
+                    )
+                finally:
+                    if endpoints is not None:
+                        service_connection = AuditConnection(
+                            *endpoints,
+                            service_started,
+                            service_started + monotonic_ns() - service_first,
+                        )
+                    upstream_writer.transport.abort()
                 status, response_headers = response.status_code, _names(list(response.headers))
                 await _send(writer, connection, h11.Response(status_code=status, headers=output))
                 if response_body:
@@ -369,9 +408,14 @@ class LocalHttpAudit:
         finally:
             writer.close()
         preview = PREVIEW_BYTES if self.config.body_previews else 0
+        duration = monotonic_ns() - first
+        client_connection = None
+        if client_endpoints is not None:
+            local, peer = client_endpoints
+            client_connection = AuditConnection(peer, local, started, started + duration)
         record = AuditRecord(
             started,
-            monotonic_ns() - first,
+            duration,
             method,
             status,
             outcome,
@@ -381,6 +425,8 @@ class LocalHttpAudit:
             response_headers,
             body[:preview],
             response_body[:preview],
+            client_connection,
+            service_connection,
         )
         with self._lock:
             if outcome == "completed":
@@ -395,60 +441,56 @@ class LocalHttpAudit:
                 self._lost += 1
 
     async def _forward(
-        self, event: h11.Request, headers: HeaderList, body: bytes
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        event: h11.Request,
+        headers: HeaderList,
+        body: bytes,
     ) -> tuple[h11.Response, bytes, HeaderList]:
-        reader, writer = await asyncio.open_connection(
-            LOOPBACK, self.config.target_port, limit=MAX_HEADERS, family=socket.AF_INET
+        headers.extend(
+            (
+                (b"host", f"{LOOPBACK}:{self.config.target_port}".encode("ascii")),
+                (b"via", b"1.1 polymorph-studio"),
+                (b"connection", b"close"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            )
         )
-        try:
-            headers.extend(
-                (
-                    (b"host", f"{LOOPBACK}:{self.config.target_port}".encode("ascii")),
-                    (b"via", b"1.1 polymorph-studio"),
-                    (b"connection", b"close"),
-                    (b"content-length", str(len(body)).encode("ascii")),
-                )
-            )
-            connection = h11.Connection(h11.CLIENT, max_incomplete_event_size=MAX_HEADERS)
-            await _send(
-                writer,
-                connection,
-                h11.Request(method=event.method, target=event.target, headers=headers),
-            )
-            if body:
-                await _send(writer, connection, h11.Data(data=body))
-            await _send(writer, connection, h11.EndOfMessage())
+        connection = h11.Connection(h11.CLIENT, max_incomplete_event_size=MAX_HEADERS)
+        await _send(
+            writer,
+            connection,
+            h11.Request(method=event.method, target=event.target, headers=headers),
+        )
+        if body:
+            await _send(writer, connection, h11.Data(data=body))
+        await _send(writer, connection, h11.EndOfMessage())
+        response = await _next(reader, connection)
+        for _ in range(8):
+            if not isinstance(response, h11.InformationalResponse) or response.status_code == 101:
+                break
             response = await _next(reader, connection)
-            for _ in range(8):
-                if (
-                    not isinstance(response, h11.InformationalResponse)
-                    or response.status_code == 101
-                ):
-                    break
-                response = await _next(reader, connection)
-            if not isinstance(response, h11.Response):
-                raise h11.RemoteProtocolError("Unsupported or incomplete upstream response")
-            incoming = list(response.headers)
-            _check_headers(incoming)
-            forwarded = _remove_connection_headers(incoming)
-            size = _values(incoming, b"content-length")
-            head_only = event.method == b"HEAD" or response.status_code == 304
-            if not head_only and size and int(size[0]) > MAX_BODY:
-                raise Rejection(502)
-            response_body = await _body(reader, connection, 502)
-            if response.status_code == 205 and response_body:
-                raise Rejection(502)
-            if response.status_code == 204:
-                pass
-            elif head_only:
-                if size:
-                    forwarded.append((b"content-length", size[0]))
-            else:
-                forwarded.append((b"content-length", str(len(response_body)).encode("ascii")))
-            forwarded.append((b"connection", b"close"))
-            return response, response_body, forwarded
-        finally:
-            writer.transport.abort()
+        if not isinstance(response, h11.Response):
+            raise h11.RemoteProtocolError("Unsupported or incomplete upstream response")
+        incoming = list(response.headers)
+        _check_headers(incoming)
+        forwarded = _remove_connection_headers(incoming)
+        size = _values(incoming, b"content-length")
+        head_only = event.method == b"HEAD" or response.status_code == 304
+        if not head_only and size and int(size[0]) > MAX_BODY:
+            raise Rejection(502)
+        response_body = await _body(reader, connection, 502)
+        if response.status_code == 205 and response_body:
+            raise Rejection(502)
+        if response.status_code == 204:
+            pass
+        elif head_only:
+            if size:
+                forwarded.append((b"content-length", size[0]))
+        else:
+            forwarded.append((b"content-length", str(len(response_body)).encode("ascii")))
+        forwarded.append((b"connection", b"close"))
+        return response, response_body, forwarded
 
     @staticmethod
     async def _error(writer: asyncio.StreamWriter, connection: h11.Connection, status: int) -> None:

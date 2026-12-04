@@ -55,6 +55,7 @@ from polymorph.backends.wireshark import (
     validate_capture_filter,
 )
 from polymorph.core.analysis import inspect_payload, tcp_stream
+from polymorph.core.audit_correlation import correlate_audit_packets
 from polymorph.core.decode import decode
 from polymorph.core.diagnostics import diagnostics
 from polymorph.core.editing import WorkingCopy
@@ -342,6 +343,7 @@ class Window(QMainWindow):
         self.http_audit.start_requested.connect(self.start_http_audit)
         self.http_audit.export_requested.connect(self.save_http_audit)
         self.http_audit.help_requested.connect(lambda: self.show_help("http-audit"))
+        self.http_audit.packets_requested.connect(self.find_http_audit_packets)
         self.protocol = DefinitionPanel("protocol")
         self.protocol.run_requested.connect(self.test_template)
         self.protocol.changed.connect(self.protocol_changed)
@@ -657,6 +659,9 @@ class Window(QMainWindow):
             and "statistics-export" not in self.pending_jobs
         )
         self.http_audit.exporting = "audit-export" in self.pending_jobs
+        self.http_audit.can_search_capture = (
+            bool(count) and "audit-correlation" not in self.pending_jobs
+        )
         self.http_audit.update_session()
         self.stream_action.setEnabled(
             count
@@ -2185,6 +2190,43 @@ class Window(QMainWindow):
             return str(path)
 
         self.work("audit-export", write, lambda name: self.statusBar().showMessage(name, 5000))
+
+    def find_http_audit_packets(self, record, connections):
+        revision = self.workspace_revision
+        rows = tuple(self.model.rows)
+        audit = self.http_audit
+
+        def find():
+            return correlate_audit_packets(
+                ((row.entry.frame.number, row.entry.frame.timestamp_ns, row.flow) for row in rows),
+                connections,
+            )
+
+        def show(matches):
+            if (
+                revision != self.workspace_revision
+                or audit.table.record(audit.table.currentIndex()) is not record
+            ):
+                return
+            if not matches:
+                self.statusBar().showMessage(
+                    self.tr("No candidate TCP frames in this capture."), 5000
+                )
+                return
+            label = self.tr("Audit correlation · %1 candidate frames").replace(
+                "%1", str(len(matches))
+            )
+            self.set_analysis_scope(lambda row: row.entry.frame.number in matches, label)
+            first = self.proxy.index(0, 0)
+            if first.isValid():
+                self.packets.setCurrentIndex(first)
+                self.packets.scrollTo(first)
+            else:
+                self.statusBar().showMessage(
+                    self.tr("The current packet filters hide all audit candidates."), 5000
+                )
+
+        self.work("audit-correlation", find, show)
 
     def context_help(self):
         focus = QApplication.focusWidget()

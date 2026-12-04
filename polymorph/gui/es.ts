@@ -1608,6 +1608,18 @@
             <source>Export redacted HTTP audit</source>
             <translation>Exportar auditoría HTTP depurada</translation>
         </message>
+        <message>
+            <source>No candidate TCP frames in this capture.</source>
+            <translation>Esta captura no contiene tramas TCP candidatas.</translation>
+        </message>
+        <message>
+            <source>Audit correlation · %1 candidate frames</source>
+            <translation>Correlación de auditoría · %1 tramas candidatas</translation>
+        </message>
+        <message>
+            <source>The current packet filters hide all audit candidates.</source>
+            <translation>Los filtros de paquetes actuales ocultan todas las tramas candidatas.</translation>
+        </message>
     </context>
     <context>
         <name>CaptureFields</name>
@@ -2046,6 +2058,34 @@
         <message>
             <source>Response body preview</source>
             <translation>Vista del cuerpo de respuesta</translation>
+        </message>
+        <message>
+            <source>Audit TCP connection</source>
+            <translation>Conexión TCP de auditoría</translation>
+        </message>
+        <message>
+            <source>Find TCP packets</source>
+            <translation>Buscar paquetes TCP</translation>
+        </message>
+        <message>
+            <source>Find candidate frames in the capture by TCP endpoints and timestamps</source>
+            <translation>Buscar tramas candidatas por los extremos TCP y las marcas de tiempo</translation>
+        </message>
+        <message>
+            <source>Client ↔ Polymorph</source>
+            <translation>Cliente ↔ Polymorph</translation>
+        </message>
+        <message>
+            <source>Polymorph ↔ Service</source>
+            <translation>Polymorph ↔ servicio</translation>
+        </message>
+        <message>
+            <source>TCP connections</source>
+            <translation>Conexiones TCP</translation>
+        </message>
+        <message>
+            <source>Both TCP connections</source>
+            <translation>Ambas conexiones TCP</translation>
         </message>
     </context>
 </TS>

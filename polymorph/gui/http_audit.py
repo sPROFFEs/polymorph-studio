@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from polymorph.backends.http_audit import LOOPBACK, AuditConfig, AuditRecord, LocalHttpAudit
+from polymorph.gui.conversations import endpoint_label
 from polymorph.gui.models import timestamp
 from polymorph.gui.report_table import ReportTable
 from polymorph.gui.tools import TextViews
@@ -28,12 +30,14 @@ class HttpAuditPanel(QWidget):
     start_requested = Signal(object)
     export_requested = Signal()
     help_requested = Signal()
+    packets_requested = Signal(object, object)
 
     def __init__(self) -> None:
         super().__init__()
         self.session: LocalHttpAudit | None = None
         self.evicted = 0
         self.exporting = False
+        self.can_search_capture = False
         self.last_state = None
         self.last_error = ""
         self.upstream = QSpinBox()
@@ -95,6 +99,14 @@ class HttpAuditPanel(QWidget):
         self.table.setColumnWidth(
             0, self.table.fontMetrics().horizontalAdvance("00:00:00.000000000") + 24
         )
+        self.legs = QComboBox()
+        self.legs.setAccessibleName(self.tr("Audit TCP connection"))
+        self.legs.currentIndexChanged.connect(self.update_packet_action)
+        self.find_packets = QPushButton(self.tr("Find TCP packets"))
+        self.find_packets.setToolTip(
+            self.tr("Find candidate frames in the capture by TCP endpoints and timestamps")
+        )
+        self.find_packets.clicked.connect(self.request_packets)
         self.details = TextViews()
         self.table.row_selected.connect(self.show_details)
         split = QSplitter(Qt.Orientation.Vertical)
@@ -136,6 +148,11 @@ class HttpAuditPanel(QWidget):
         actions.addStretch()
         layout.addLayout(actions)
         layout.addWidget(self.state)
+        correlation = QHBoxLayout()
+        correlation.addWidget(self.legs)
+        correlation.addWidget(self.find_packets)
+        correlation.addStretch()
+        layout.addLayout(correlation)
         layout.addWidget(split)
         self.timer = QTimer(self)
         self.timer.setInterval(140)
@@ -231,6 +248,7 @@ class HttpAuditPanel(QWidget):
                 counts = counts.replace(f"%{number}", str(total))
             message += "\n" + counts
         self.state.setText(message)
+        self.update_packet_action()
 
     def render(self, row: AuditRecord):
         outcome = {
@@ -249,14 +267,32 @@ class HttpAuditPanel(QWidget):
         )
 
     def show_details(self, row):
+        self.legs.clear()
         if row < 0:
             self.details.set_views({})
             return
         result = self.table.records.rows[row]
+        legs = [
+            (label, connection)
+            for label, connection in (
+                (self.tr("Client ↔ Polymorph"), result.client_connection),
+                (self.tr("Polymorph ↔ Service"), result.service_connection),
+            )
+            if connection is not None
+        ]
         views = {
             self.tr("Request header names"): "\n".join(result.request_headers),
             self.tr("Response header names"): "\n".join(result.response_headers),
         }
+        if legs:
+            views[self.tr("TCP connections")] = "\n".join(
+                f"{label} · {endpoint_label(connection.source)} → {endpoint_label(connection.destination)}"
+                for label, connection in legs
+            )
+        if len(legs) > 1:
+            self.legs.addItem(self.tr("Both TCP connections"), tuple(item[1] for item in legs))
+        for label, connection in legs:
+            self.legs.addItem(label, (connection,))
         for label, preview in (
             (self.tr("Request body preview"), result.request_preview),
             (self.tr("Response body preview"), result.response_preview),
@@ -271,3 +307,16 @@ class HttpAuditPanel(QWidget):
                     for index in range(0, len(preview), 16)
                 )
         self.details.set_views(views)
+        self.update_packet_action()
+
+    def update_packet_action(self, *_):
+        self.legs.setEnabled(bool(self.legs.count()))
+        self.find_packets.setEnabled(
+            self.can_search_capture and self.legs.currentData() is not None
+        )
+
+    def request_packets(self):
+        record = self.table.record(self.table.currentIndex())
+        connections = self.legs.currentData()
+        if record is not None and connections:
+            self.packets_requested.emit(record, connections)

@@ -1,7 +1,6 @@
 """Build and smoke-test a native one-directory distribution."""
 
 import argparse
-import hashlib
 import os
 import platform
 import shutil
@@ -160,14 +159,11 @@ def build() -> None:
 
 
 def manifest(directory: Path) -> None:
-    expected = ("Polymorph-Linux-x86_64.tar.gz", "Polymorph-Windows-x86_64.zip")
-    sums = []
-    for name in expected:
-        path = directory / name
-        with path.open("rb") as stream:
-            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-        sums.append(f"{checksum}  {name}\n")
-    (directory / "SHA256SUMS.txt").write_text("".join(sums), encoding="ascii", newline="\n")
+    from release import ARCHIVES, sha256, write_manifest
+
+    write_manifest(
+        directory / "SHA256SUMS.txt", {name: sha256(directory / name) for name in ARCHIVES}
+    )
 
 
 def main() -> None:

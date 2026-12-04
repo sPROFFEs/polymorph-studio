@@ -15,7 +15,7 @@ The dedicated passive capture workflow tests Linux loopback traffic in an isolat
 
     unshare -Urn sh -c 'ip link set lo up && exec python tests/live_capture_smoke.py'
 
-This requires dumpcap. It verifies successful BPF compilation, rejection of an invalid filter, capture on lo and any, mixed link types in the output, and helper shutdown.
+This requires dumpcap. It verifies successful BPF compilation, rejection of an invalid filter, capture on lo and any, mixed link types in the output, and helper shutdown. It also checks that the HTTP audit can correlate both TCP connections from captured loopback traffic.
 
 To update the Spanish catalog:
 
