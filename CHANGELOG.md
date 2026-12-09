@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.2.2 — Workspace imports and packet search
 
 - Cancel PCAP, PCAPNG and project imports while keeping the open workspace. Ask again before replacing a workspace edited during the import.
 - Reopen recently opened captures and sessions from the File menu, with an option to clear the local history.
 - Show filter errors beside the search bar and identify the active filter when editing a different expression.
 - Add bilingual offline guides for opening files and finding packets. Improve help search and show a message when it finds no topics.
+- Run tagged release checks independently of the dependency cache.
 
 ## 2.2.1 — Workspace data protection
 
