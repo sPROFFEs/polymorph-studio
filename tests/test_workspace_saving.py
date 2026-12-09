@@ -14,8 +14,10 @@ from polymorph.core.decode import decode
 from polymorph.core.frames import Span
 from polymorph.core.sample_layout import compare_layout
 from polymorph.core.sessions import load_session, save_session
+from polymorph.core.storage import FrameStore, WorkspaceLimits
 from polymorph.core.templates import ProtocolTemplate, from_fields
 from polymorph.gui.window import Window
+from polymorph.gui.workspace import ImportCancelled, read_workspace
 
 
 @pytest.fixture
@@ -71,7 +73,7 @@ def test_export_and_save_protect_the_open_capture_or_session(
     drain(app, lambda: not window.pending_writes)
     assert window.saved_count == window.changed_count
     assert window.open_path(project, True)
-    drain(app, lambda: window.selected_frame is not None)
+    drain(app, lambda: window.source_path == project and window.selected_frame is not None)
     project_bytes = project.read_bytes()
     destination = project
     window.export_original()
@@ -205,3 +207,113 @@ def test_session_restores_only_the_applied_filter_and_handles_legacy_results(
     assert window.filter_entry.currentText() == "never applied"
     assert window.proxy.matches is None and window.proxy.rowCount() == 4
     assert "Apply the saved expression" in window.statusBar().currentMessage()
+
+
+@pytest.mark.parametrize("project", [False, True])
+def test_import_checks_cancellation_between_frames_and_closes_spool(
+    project, capture, frames, tmp_path, monkeypatch
+):
+    source = capture
+    if project:
+        source = tmp_path / "source.polymorph"
+        from polymorph.core.sessions import Entry
+
+        save_session(source, (Entry(frame) for frame in frames), {})
+    counts = []
+    closed = []
+    close = FrameStore.close
+
+    def close_store(store):
+        closed.append(store)
+        close(store)
+
+    monkeypatch.setattr(FrameStore, "close", close_store)
+    with pytest.raises(ImportCancelled):
+        read_workspace(
+            source,
+            project,
+            WorkspaceLimits(spool_memory_bytes=0),
+            cancelled=lambda: bool(counts),
+            progress=counts.append,
+        )
+    assert counts == [1]
+    assert len(closed) == 1
+    with pytest.raises(ValueError, match="closed"):
+        closed[0].read(0, 1)
+    source.rename(tmp_path / "moved")
+
+
+@pytest.mark.parametrize("action", ["cancel", "close", "edit"])
+def test_pending_import_respects_cancellation_and_late_edits(
+    action, desktop, capture, tmp_path, monkeypatch
+):
+    app, window = desktop
+    assert window.open_path(capture)
+    drain(app, lambda: window.selected_frame is not None)
+    second = tmp_path / "other.pcapng"
+    second.write_bytes(capture.read_bytes())
+    release = Event()
+    prompts = []
+
+    def slow_import(path, session, limits, *, cancelled, progress):
+        def first_frame(count):
+            progress(count)
+            assert release.wait(5)
+
+        return read_workspace(path, session, limits, cancelled=cancelled, progress=first_frame)
+
+    monkeypatch.setattr("polymorph.gui.window.read_workspace", slow_import)
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *_: prompts.append(True) or QMessageBox.StandardButton.Cancel,
+    )
+    try:
+        assert window.open_path(second)
+        drain(app, lambda: window.import_status.text() == "Frames read: 1")
+        assert window.cancel_import_button.isVisible() and not window.open_action.isEnabled()
+        if action == "cancel":
+            window.cancel_import_button.click()
+            assert not window.cancel_import_button.isEnabled()
+        elif action == "close":
+            assert not window.close() and window.isVisible()
+            assert not window.cancel_import_button.isEnabled()
+        else:
+            window.working.replace(Span(0, 1), b"X")
+            window.edited()
+    finally:
+        release.set()
+        drain(app, lambda: "load" not in window.pending_jobs)
+    assert window.source_path == capture and window.model.rowCount() == 4
+    assert window.cancel_import_button.isHidden() and window.open_action.isEnabled()
+    assert window.recent_files == [(capture, False)]
+    if action == "close":
+        drain(app, lambda: not window.isVisible())
+    if action == "edit":
+        assert prompts == [True] and window.working.data.startswith(b"X")
+        assert window.statusBar().currentMessage() == "Kept the current workspace."
+    else:
+        assert not prompts and window.statusBar().currentMessage() == "Import canceled."
+
+
+def test_recent_files_reopen_projects_and_persist_removal(desktop, capture, tmp_path):
+    app, window = desktop
+    assert window.open_path(capture)
+    drain(app, lambda: "load" not in window.pending_jobs)
+    project = tmp_path / "session with custom extension.db"
+    window.write_session(project, False)
+    drain(app, lambda: "save" not in window.pending_jobs)
+    window.settings.sync()
+    settings = QSettings(window.settings.fileName(), QSettings.Format.IniFormat)
+    reopened = Window(settings)
+    try:
+        assert reopened.recent_files == [(project, True), (capture, False)]
+        reopened.recent_menu.actions()[0].trigger()
+        drain(app, lambda: "load" not in reopened.pending_jobs)
+        assert reopened.project_path == project and reopened.model.rowCount() == 4
+        assert reopened.recent_files == [(project, True), (capture, False)]
+        reopened.recent_menu.actions()[-1].trigger()
+        assert not reopened.recent_menu.isEnabled()
+        assert not settings.contains("files/recent")
+    finally:
+        assert reopened.close()

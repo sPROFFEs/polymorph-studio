@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Cancel PCAP, PCAPNG and project imports while keeping the open workspace. Ask again before replacing a workspace edited during the import.
+- Reopen recently opened captures and sessions from the File menu, with an option to clear the local history.
+- Show filter errors beside the search bar and identify the active filter when editing a different expression.
+- Add bilingual offline guides for opening files and finding packets. Improve help search and show a message when it finds no topics.
+
 ## 2.2.1 — Workspace data protection
 
 - Protect open captures and sessions from export destinations that point to the same file. The CLI also rejects conversion, resize and report destinations that alias the input capture.

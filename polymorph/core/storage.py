@@ -63,6 +63,11 @@ class FrameStore:
         self._count = 0
         self._metadata = CaptureMetadataBudget()
 
+    def close(self) -> None:
+        """Release the spool when its owning operation abandons all frame references."""
+        with self._lock:
+            self._cleanup()
+
     def add(self, frame: Frame, working_bytes: int = 0) -> "StoredFrame":
         with self._lock:
             offset = self._size

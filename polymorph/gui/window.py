@@ -8,9 +8,10 @@ import queue
 import subprocess
 from collections import Counter, OrderedDict
 from dataclasses import asdict, replace
+from html import escape
 from itertools import groupby, islice, zip_longest
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 from PySide6.QtCore import QByteArray, QSettings, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
@@ -105,12 +106,19 @@ from polymorph.gui.provisioning_audit import ProvisioningAuditPanel
 from polymorph.gui.statistics import StatisticsPanel
 from polymorph.gui.tcp_stream import StreamPanel
 from polymorph.gui.tools import DefinitionPanel, PythonPanel, TextViews
-from polymorph.gui.workspace import Workspace, capture_export_frames, capture_row, read_workspace
+from polymorph.gui.workspace import (
+    ImportCancelled,
+    Workspace,
+    capture_export_frames,
+    capture_row,
+    read_workspace,
+)
 
 LOG = logging.getLogger(__name__)
 AREA = Qt.DockWidgetArea
 CAPTURE_TYPES = "Capture files (*.pcap *.pcapng *.cap);;All files (*)"
 PROJECT_TYPES = "Polymorph sessions (*.polymorph);;All files (*)"
+RECENT_FILES_LIMIT = 10
 
 
 class PacketFilter(QSortFilterProxyModel):
@@ -147,6 +155,7 @@ class PacketFilter(QSortFilterProxyModel):
 
 class Window(QMainWindow):
     completed = Signal(str, object, object, object)
+    import_progress = Signal(object, int)
 
     def __init__(self, settings=None):
         super().__init__()
@@ -168,6 +177,7 @@ class Window(QMainWindow):
         self.paused_rows = []
         self.pending_jobs = set()
         self.pending_writes = set()
+        self.import_cancel = None
         self.changed_count = 0
         self.saved_count = 0
         self.autosaved_count = 0
@@ -187,6 +197,7 @@ class Window(QMainWindow):
         self.tshark = executable("tshark") is not None
         self.dumpcap = executable("dumpcap") is not None
         self.completed.connect(self.finish, Qt.ConnectionType.QueuedConnection)
+        self.import_progress.connect(self.show_import_progress, Qt.ConnectionType.QueuedConnection)
         self.model = PacketModel()
         self.proxy = PacketFilter()
         self.proxy.setSourceModel(self.model)
@@ -215,6 +226,16 @@ class Window(QMainWindow):
         self.stats.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.recovery_warning = QLabel(self.tr("Recovery save failed"))
         self.recovery_warning.hide()
+        self.import_status = QLabel()
+        self.import_status.hide()
+        self.cancel_import_button = QPushButton(self.tr("Cancel import"))
+        self.cancel_import_button.setToolTip(
+            self.tr("Stop reading the file and keep the current workspace")
+        )
+        self.cancel_import_button.clicked.connect(self.cancel_import)
+        self.cancel_import_button.hide()
+        self.statusBar().addPermanentWidget(self.import_status)
+        self.statusBar().addPermanentWidget(self.cancel_import_button)
         self.statusBar().addPermanentWidget(self.recovery_warning)
         self.statusBar().addPermanentWidget(self.stats)
         self.statusBar().showMessage(self.tr("Ready. Open a capture or select a live interface."))
@@ -269,7 +290,9 @@ class Window(QMainWindow):
         self.filter_entry.lineEdit().returnPressed.connect(self.apply_filter)
         self.filter_apply = QPushButton(self.tr("Apply"))
         self.filter_apply.clicked.connect(self.apply_filter)
-        self.filter_apply.setToolTip(self.tr("Validate and apply the current expression"))
+        self.filter_apply.setToolTip(
+            self.tr("Validate and apply the current expression (F1 for help)")
+        )
         reset = QPushButton(self.tr("Clear"))
         reset.clicked.connect(self.clear_filter)
         reset.setToolTip(self.tr("Show all frames"))
@@ -288,6 +311,11 @@ class Window(QMainWindow):
         self.filter_coverage.hide()
         bar.addWidget(self.filter_coverage)
         layout.addLayout(bar)
+        self.filter_feedback = QLabel()
+        self.filter_feedback.setTextFormat(Qt.TextFormat.PlainText)
+        self.filter_feedback.setWordWrap(True)
+        self.filter_feedback.hide()
+        layout.addWidget(self.filter_feedback)
         layout.addWidget(self.packets)
         self.setCentralWidget(central)
         self.catalog = ()
@@ -295,6 +323,7 @@ class Window(QMainWindow):
         self.applied_filter = None
         self.filter_snapshot_size = None
         self.update_filter_context()
+        self.filter_entry.editTextChanged.connect(lambda: self.update_filter_feedback())
 
     def install_catalog(self, names):
         self.catalog = names
@@ -326,6 +355,7 @@ class Window(QMainWindow):
         else:
             completer = QCompleter([], edit)
         self.filter_entry.setCompleter(completer)
+        self.update_filter_feedback()
 
     def setup_dock(self, name, key, widget, area):
         dock = QDockWidget(name, self)
@@ -475,7 +505,21 @@ class Window(QMainWindow):
             standard.SP_DialogOpenButton,
             True,
         )
-        action("file", self.tr("Open Session…"), self.open_session, "Ctrl+Shift+O")
+        self.open_session_action = action(
+            "file", self.tr("Open Session…"), self.open_session, "Ctrl+Shift+O"
+        )
+        self.recent_menu = menus["file"].addMenu(self.tr("Open Recent"))
+        self.recent_menu.setToolTipsVisible(True)
+        self.recent_files = [
+            (Path(item["path"]), item["session"])
+            for item in self.settings.value("files/recent", [], list)[:RECENT_FILES_LIMIT]
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and Path(item["path"]).is_absolute()
+            and bool(Path(item["path"]).name)
+            and type(item.get("session")) is bool
+        ]
+        self.populate_recent_files()
         self.export_action = action(
             "file",
             self.tr("&Export Capture…"),
@@ -680,6 +724,14 @@ class Window(QMainWindow):
     def finish(self, key, result, error, callback):
         self.pending_jobs.discard(key)
         self.pending_writes.discard(key)
+        if key == "load":
+            canceled = self.import_cancel is not None and self.import_cancel.is_set()
+            self.import_cancel = None
+            self.import_status.hide()
+            self.cancel_import_button.hide()
+            if canceled:
+                self.statusBar().showMessage(self.tr("Import canceled."), 5000)
+                result, error = None, None
         if key == "capture":
             self.capture = None
             self.pause_action.setChecked(False)
@@ -714,6 +766,8 @@ class Window(QMainWindow):
         self.field_editor.set_editable(can_edit)
         count = bool(self.model.rows)
         self.open_action.setEnabled(not busy and not active)
+        self.open_session_action.setEnabled(not busy and not active)
+        self.recent_menu.setEnabled(not busy and not active and bool(self.recent_files))
         self.interface_action.setEnabled(self.dumpcap and not busy and not active)
         self.start_action.setEnabled(self.dumpcap and not busy and not active)
         self.restart_action.setEnabled(self.dumpcap and self.capture_setup is not None and not busy)
@@ -864,24 +918,99 @@ class Window(QMainWindow):
         )
 
     def open_path(self, path: Path, session=False):
+        if self.capture is not None or {"load", "capture-config", "save"} & self.pending_jobs:
+            return False
+        if not self.discard_ok():
+            return False
+        path = path.absolute()
+        revision = self.workspace_revision
+        changes = self.changed_count
+        cancel = Event()
+        self.import_cancel = cancel
+        self.import_status.setText(self.tr("Reading file…"))
+        self.import_status.show()
+        self.cancel_import_button.setEnabled(True)
+        self.cancel_import_button.show()
         self.statusBar().showMessage(self.tr("Reading %1…").replace("%1", path.name))
         limits = self.preferences_limits()
-        return self.work("load", lambda: read_workspace(path, session, limits), self.install_rows)
+
+        def read():
+            try:
+                return read_workspace(
+                    path,
+                    session,
+                    limits,
+                    cancelled=cancel.is_set,
+                    progress=lambda count: self.import_progress.emit(cancel, count),
+                )
+            except ImportCancelled:
+                return None
+
+        def opened(workspace):
+            if revision != self.workspace_revision or (
+                changes != self.changed_count and not self.discard_ok()
+            ):
+                self.statusBar().showMessage(self.tr("Kept the current workspace."), 5000)
+                return
+            self.install_rows(workspace)
+            if path != self.recovery_path():
+                self.remember_recent_file(path, session)
+
+        return self.work("load", read, opened)
+
+    def show_import_progress(self, cancel, count):
+        if cancel is self.import_cancel and not cancel.is_set():
+            self.import_status.setText(self.tr("Frames read: %1").replace("%1", str(count)))
+
+    def cancel_import(self):
+        if self.import_cancel is not None:
+            self.import_cancel.set()
+            self.import_status.setText(self.tr("Canceling import…"))
+            self.cancel_import_button.setEnabled(False)
+
+    def populate_recent_files(self):
+        self.recent_menu.clear()
+        names = Counter(path.name for path, _session in self.recent_files)
+        for path, session in self.recent_files:
+            name = path.name if names[path.name] == 1 else str(path)
+            action = self.recent_menu.addAction(name.replace("&", "&&"))
+            action.setToolTip(f"<qt>{escape(str(path))}</qt>")
+            action.triggered.connect(
+                lambda checked=False, file=path, project=session: self.open_path(file, project)
+            )
+        self.recent_menu.addSeparator()
+        self.recent_menu.addAction(self.tr("Clear Recent Files"), self.clear_recent_files)
+
+    def remember_recent_file(self, path, session):
+        path = path.absolute()
+        self.recent_files = [
+            (path, session),
+            *((other, kind) for other, kind in self.recent_files if other != path),
+        ][:RECENT_FILES_LIMIT]
+        self.settings.setValue(
+            "files/recent",
+            [{"path": str(path), "session": session} for path, session in self.recent_files],
+        )
+        self.populate_recent_files()
+
+    def clear_recent_files(self):
+        self.recent_files.clear()
+        self.settings.remove("files/recent")
+        self.populate_recent_files()
+        self.refresh_actions()
 
     def open_capture(self):
         path, _ = QFileDialog.getOpenFileName(self, self.tr("Open Capture"), filter=CAPTURE_TYPES)
-        if path and self.discard_ok():
+        if path:
             self.open_path(Path(path))
 
     def open_session(self):
-        if self.capture or {"load", "save"} & self.pending_jobs:
-            return
         path, _ = QFileDialog.getOpenFileName(self, self.tr("Open Session"), filter=PROJECT_TYPES)
-        if path and self.discard_ok():
+        if path:
             self.open_path(Path(path), True)
 
     def open_recovery(self):
-        if self.recovery_path().is_file() and self.discard_ok():
+        if self.recovery_path().is_file():
             self.open_path(self.recovery_path(), True)
 
     def install_rows(self, workspace: Workspace):
@@ -892,7 +1021,7 @@ class Window(QMainWindow):
         self.evidence_navigation = None
         self.stream_panel.set_stream(None)
         self.workspace_limits = workspace.limits
-        self.current = None
+        self.packets.selectionModel().clear()
         self.copies.clear()
         self.last_flows = ()
         self.statistics_panel.set_report(None)
@@ -944,6 +1073,7 @@ class Window(QMainWindow):
             scan_size = view.get("scanned_frames")
             if type(scan_size) is int and 0 <= scan_size <= len(rows):
                 self.filter_snapshot_size = scan_size
+        self.update_filter_feedback()
         ignored = view.get("hide_ignored") is True
         self.ignored_action.setChecked(ignored)
         self.toggle_ignored(ignored)
@@ -1316,6 +1446,7 @@ class Window(QMainWindow):
         self.applied_filter = None
         self.filter_snapshot_size = None
         self.filter_entry.setEditText("")
+        self.update_filter_feedback()
         self.proxy.matches = None
         self.proxy.analysis_scope = None
         self.clear_scope_button.hide()
@@ -1324,35 +1455,42 @@ class Window(QMainWindow):
             self.update_status()
 
     def apply_filter(self):
-        expression = self.filter_entry.currentText().strip()
+        key, expression = self.filter_draft()
         if not expression:
             self.clear_filter()
             return
         if "filter" in self.pending_jobs:
             return
-        key = self.filter_type.currentData()
         if key == "display" and not self.tshark:
-            self.statusBar().showMessage(self.tr("TShark is required"), 5000)
+            self.update_filter_feedback(self.tr("TShark is required"))
+            return
+        field, sep, expected = expression.partition("=")
+        field, expected = field.strip(), expected.strip()
+        if key == "field" and not field:
+            self.update_filter_feedback(self.tr("Enter a field name before the equals sign."))
+            return
+        folded = expression.casefold()
+        try:
+            needle = bytes.fromhex(expression) if key == "hex" else folded.encode("utf-8")
+        except ValueError:
+            self.update_filter_feedback(self.tr("Enter hexadecimal byte pairs such as 48 65 6c."))
             return
         rows = tuple((row.entry, row.summary) for row in self.model.rows)
         self.filter_revision += 1
         revision = self.filter_revision
+        self.update_filter_feedback()
 
         def matches():
             if key == "display":
                 return display_matches((entry.frame.load() for entry, _ in rows), expression)
             found = set()
-            needle = (
-                bytes.fromhex(expression) if key == "hex" else expression.casefold().encode("utf-8")
-            )
-            field, sep, expected = expression.partition("=")
             for entry, summary in rows:
                 frame = entry.frame
                 if key == "hex":
                     ok = needle in frame.data
                 elif key == "field":
                     ok = any(
-                        node.name == field.strip() and (not sep or node.value == expected.strip())
+                        node.name == field and (not sep or node.value == expected)
                         for node in fields_in(decode(frame.load()).fields)
                     )
                 else:
@@ -1366,7 +1504,7 @@ class Window(QMainWindow):
                             *frame.capture.comments,
                         )
                     ).casefold()
-                    ok = expression.casefold() in values or needle in frame.data.lower()
+                    ok = folded in values or needle in frame.data.lower()
                 if ok:
                     found.add(frame.number)
             return found
@@ -1384,9 +1522,38 @@ class Window(QMainWindow):
             if self.filter_type.currentData() == key and self.filter_entry.findText(expression) < 0:
                 self.filter_entry.addItem(expression)
             self.statusBar().showMessage(self.tr("Filter applied"), 3000)
+            self.update_filter_feedback()
             self.update_status()
 
-        self.work("filter", matches, show)
+        def failed(message):
+            if revision == self.filter_revision and (key, expression) == self.filter_draft():
+                self.update_filter_feedback(message)
+
+        self.work("filter", matches, show, on_error=failed)
+
+    def filter_draft(self):
+        return self.filter_type.currentData(), self.filter_entry.currentText().strip()
+
+    def update_filter_feedback(self, error=""):
+        parts = []
+        details = error[:1024]
+        if error:
+            summary = " ".join(details.split())
+            if len(summary) > 160:
+                summary = summary[:159] + "…"
+            parts.append(self.tr("Filter could not be applied. %1").replace("%1", summary))
+        if self.applied_filter is not None and self.applied_filter != self.filter_draft():
+            mode, expression = self.applied_filter
+            name = self.filter_type.itemText(self.filter_type.findData(mode))
+            label = expression if len(expression) <= 80 else expression[:79] + "…"
+            parts.append(
+                self.tr("Active filter (%1) — %2").replace("%1", name).replace("%2", label)
+            )
+            if not details:
+                details = expression
+        self.filter_feedback.setText("  ".join(parts))
+        self.filter_feedback.setToolTip(f"<qt>{escape(details)}</qt>" if details else "")
+        self.filter_feedback.setVisible(bool(parts))
 
     def filter_conversation(self, flow):
         if flow is None:
@@ -2354,6 +2521,7 @@ class Window(QMainWindow):
                 self.recovery_warning.hide()
             else:
                 self.project_path, self.saved_count = path, revision
+                self.remember_recent_file(path, True)
                 self.setWindowTitle(f"{path.name} — Polymorph Studio")
                 self.statusBar().showMessage(self.tr("Session saved"), 5000)
 
@@ -2620,7 +2788,16 @@ class Window(QMainWindow):
 
     def context_help(self):
         focus = QApplication.focusWidget()
-        if focus is not None and self.http_audit.isAncestorOf(focus):
+        if focus in (
+            self.filter_type,
+            self.filter_entry,
+            self.filter_entry.lineEdit(),
+            self.filter_apply,
+        ):
+            self.show_help("finding-packets")
+        elif focus is self.cancel_import_button:
+            self.show_help("opening-captures")
+        elif focus is not None and self.http_audit.isAncestorOf(focus):
             self.show_help("http-audit")
         elif focus is not None and self.neighbor_audit.isAncestorOf(focus):
             self.show_help("neighbor-audit")
@@ -2697,6 +2874,11 @@ class Window(QMainWindow):
         )
 
     def closeEvent(self, event):
+        if self.import_cancel is not None:
+            self.cancel_import()
+            event.ignore()
+            self.close_timer.start()
+            return
         if self.http_audit.session is not None:
             self.http_audit.stop_session()
             event.ignore()

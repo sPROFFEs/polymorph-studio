@@ -253,6 +253,28 @@ PROTOCOLS["vlan"] = (
     "https://standards.ieee.org/standard/802_1Q-2022.html",
 )
 
+GUIDES = {
+    "opening-captures": (
+        "Open captures and sessions",
+        "Choose File → Open Capture for PCAP and PCAPNG or File → Open Session for a saved "
+        "Polymorph project. Opening these files works offline. While a file is being read, "
+        "Cancel import keeps your current workspace. If you edit it during the import, "
+        "Polymorph asks for confirmation again before replacing it. The File → Open Recent "
+        "menu remembers successful opens and saves on this computer. Use Clear Recent Files "
+        "to remove the remembered paths.",
+    ),
+    "finding-packets": (
+        "Find and filter packets",
+        "Use Text search for addresses, summaries, comments and packet text. Use Hex search "
+        "for byte pairs such as 48 65 6c. Field search can check whether udp.dstport exists "
+        "or match a value with udp.dstport=53. Use TShark display filter for expressions "
+        "such as udp.dstport == 53. Apply validates the expression and refreshes the list. "
+        "Clear removes the search. Reapply a filter during capture to include later packets. "
+        "To limit which packets are recorded in the first place, configure BPF separately "
+        "in Capture → Interfaces.",
+    ),
+}
+
 GLOSSARY = {
     "provisioning-audit": (
         "Provisioning Audit",
@@ -429,17 +451,21 @@ class HelpCenter(QDialog):
                 key: (entry[0], help_es.LAYERS[entry[1]], *help_es.PROTOCOLS[key], entry[-1])
                 for key, entry in PROTOCOLS.items()
             }
+            self.guides = help_es.GUIDES
             self.glossary = help_es.GLOSSARY
             self.field_help = help_es.FIELD_HELP
         else:
             self.protocols = PROTOCOLS
+            self.guides = GUIDES
             self.glossary = GLOSSARY
             self.field_help = FIELD_HELP
         self.search = QLineEdit()
-        self.search.setPlaceholderText(self.tr("Search protocols and terms"))
+        self.search.setPlaceholderText(self.tr("Search help, protocols and terms"))
+        self.search.setAccessibleName(self.tr("Search help"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.populate)
         self.listing = QListWidget()
+        self.listing.setAccessibleName(self.tr("Help topics"))
         self.listing.currentItemChanged.connect(self.article)
         self.browser = QTextBrowser()
         self.browser.setOpenExternalLinks(True)
@@ -451,34 +477,44 @@ class HelpCenter(QDialog):
         layout.addWidget(self.search)
         layout.addWidget(split)
         self.populate("")
+        self.topic("opening-captures")
 
     def populate(self, text):
+        current = self.listing.currentItem()
+        previous = current.data(Qt.ItemDataRole.UserRole) if current is not None else None
         self.listing.clear()
-        query = searchable(text.strip())
+        query = searchable(text).split()
+        selected = 1
         for category, entries, english in (
+            (self.tr("Using Polymorph"), self.guides, GUIDES),
             (self.tr("Protocols"), self.protocols, PROTOCOLS),
             (self.tr("Glossary"), self.glossary, GLOSSARY),
         ):
-            hits = [
-                (key, item)
-                for key, item in entries.items()
-                if query in searchable(" ".join((key, *item, english[key][0])))
-            ]
+            hits = []
+            for key, item in entries.items():
+                contents = searchable(" ".join((key, *item, english[key][0])))
+                if all(word in contents for word in query):
+                    hits.append((key, item))
             if hits:
                 heading = QListWidgetItem(category)
                 heading.setFlags(Qt.ItemFlag.NoItemFlags)
                 self.listing.addItem(heading)
                 for key, item in sorted(hits, key=lambda match: match[1][0].casefold()):
+                    if key == previous:
+                        selected = self.listing.count()
                     row = QListWidgetItem(item[0])
                     row.setData(Qt.ItemDataRole.UserRole, key)
                     self.listing.addItem(row)
-        self.listing.setCurrentRow(1)
+        if self.listing.count():
+            self.listing.setCurrentRow(selected)
+        else:
+            self.browser.setPlainText(self.tr("No help topics match your search."))
 
     def topic(self, key):
-        if not key:
-            return
-        self.current_field = key
         topic = key.split(".")[0]
+        if not any(topic in entries for entries in (self.guides, self.protocols, self.glossary)):
+            topic = key = "opening-captures"
+        self.current_field = key
         self.search.clear()
         for row in range(self.listing.count()):
             item = self.listing.item(row)
@@ -508,6 +544,6 @@ class HelpCenter(QDialog):
                 f"<h3>{self.tr('Security considerations')}</h3><p>{security}</p>"
                 f'<p><a href="{source}">{self.tr("Official specification")}</a></p>'
             )
-        elif key in self.glossary:
-            title, article = map(html.escape, self.glossary[key])
+        elif key in self.guides or key in self.glossary:
+            title, article = map(html.escape, self.guides.get(key) or self.glossary[key])
             self.browser.setHtml(f"<h2>{title}</h2><p>{article}</p>")

@@ -1,8 +1,10 @@
 """Capture workspace records shared by UI models and background jobs."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TypeVar
 
 from polymorph.backends.capture import read_capture
 from polymorph.core.analysis import FlowKey, flow_key
@@ -11,6 +13,12 @@ from polymorph.core.editing import working_frame
 from polymorph.core.frames import Frame, PacketInfo
 from polymorph.core.sessions import Entry, open_session_entries
 from polymorph.core.storage import FrameStore, StoredFrame, WorkspaceLimits
+
+_Item = TypeVar("_Item")
+
+
+class ImportCancelled(Exception):
+    """The caller cancelled a workspace import."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,20 +56,49 @@ def capture_row(store: FrameStore, frame: Frame) -> Row:
     return Row(WorkspaceEntry(store.add(frame)), decode(frame, include_fields=False))
 
 
-def read_workspace(path: Path, session: bool, limits: WorkspaceLimits) -> Workspace:
+def read_workspace(
+    path: Path,
+    session: bool,
+    limits: WorkspaceLimits,
+    *,
+    cancelled: Callable[[], bool] | None = None,
+    progress: Callable[[int], None] | None = None,
+) -> Workspace:
+    def check_cancelled() -> None:
+        if cancelled is not None and cancelled():
+            raise ImportCancelled
+
+    def collect(items: Iterable[_Item], make_row: Callable[[_Item], Row]) -> list[Row]:
+        rows = []
+        iterator = iter(items)
+        while True:
+            check_cancelled()
+            try:
+                item = next(iterator)
+            except StopIteration:
+                return rows
+            rows.append(make_row(item))
+            if progress is not None and (len(rows) == 1 or len(rows) % 512 == 0):
+                progress(len(rows))
+
+    check_cancelled()
     store = FrameStore(limits)
-    if not session:
-        return Workspace(
-            [capture_row(store, item) for item in read_capture(path)], {}, None, limits, path
-        )
+    try:
+        if not session:
+            with closing(read_capture(path)) as frames:
+                rows = collect(frames, lambda frame: capture_row(store, frame))
+            return Workspace(rows, {}, None, limits, path)
 
-    def convert(item: Entry) -> Row:
-        reference = store.add(item.frame)
-        entry = WorkspaceEntry(reference, item.working, item.comment, item.flags, item.history)
-        return Row(entry, decode(item.frame, include_fields=False))
+        def convert(item: Entry) -> Row:
+            reference = store.add(item.frame)
+            entry = WorkspaceEntry(reference, item.working, item.comment, item.flags, item.history)
+            return Row(entry, decode(item.frame, include_fields=False))
 
-    with open_session_entries(path, limits) as (metadata, items):
-        return Workspace([convert(item) for item in items], metadata, path, limits, path)
+        with open_session_entries(path, limits) as (metadata, items):
+            return Workspace(collect(items, convert), metadata, path, limits, path)
+    except BaseException:
+        store.close()
+        raise
 
 
 def capture_export_frames(

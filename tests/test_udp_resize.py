@@ -154,7 +154,7 @@ def test_desktop_resizes_working_udp_with_undo_session_and_original_evidence(tmp
         assert saved.frame.data == original.data and saved.working == longer
 
         assert window.open_path(project, True)
-        drain(app, lambda: window.edit_udp_action.isEnabled())
+        drain(app, lambda: window.source_path == project and window.edit_udp_action.isEnabled())
         assert window.working.original == original.data and window.working.data == longer
         target = tmp_path / "working.pcapng"
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(target), "PCAPNG"))

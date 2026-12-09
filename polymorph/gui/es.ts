@@ -449,9 +449,25 @@
             <translation>Centro de ayuda de Polymorph</translation>
         </message>
         <message>
-            <source>Search protocols and terms</source>
-            <translation>Buscar protocolos y términos</translation>
-        </message>
+        <source>Search help, protocols and terms</source>
+        <translation>Buscar en ayuda, protocolos y términos</translation>
+    </message>
+    <message>
+        <source>Search help</source>
+        <translation>Buscar en la ayuda</translation>
+    </message>
+    <message>
+        <source>Help topics</source>
+        <translation>Temas de ayuda</translation>
+    </message>
+    <message>
+        <source>Using Polymorph</source>
+        <translation>Uso de Polymorph</translation>
+    </message>
+    <message>
+        <source>No help topics match your search.</source>
+        <translation>Ningún tema de ayuda coincide con la búsqueda.</translation>
+    </message>
         <message>
             <source>Protocols</source>
             <translation>Protocolos</translation>
@@ -1091,9 +1107,61 @@
             <translation>Aplicar</translation>
         </message>
         <message>
-            <source>Validate and apply the current expression</source>
-            <translation>Validar y aplicar la expresión</translation>
-        </message>
+        <source>Cancel import</source>
+        <translation>Cancelar importación</translation>
+    </message>
+    <message>
+        <source>Stop reading the file and keep the current workspace</source>
+        <translation>Detener la lectura del archivo y conservar el espacio de trabajo actual</translation>
+    </message>
+    <message>
+        <source>Validate and apply the current expression (F1 for help)</source>
+        <translation>Validar y aplicar la expresión actual (F1 para obtener ayuda)</translation>
+    </message>
+    <message>
+        <source>Open Recent</source>
+        <translation>Abrir recientes</translation>
+    </message>
+    <message>
+        <source>Import canceled.</source>
+        <translation>Importación cancelada.</translation>
+    </message>
+    <message>
+        <source>Reading file…</source>
+        <translation>Leyendo archivo…</translation>
+    </message>
+    <message>
+        <source>Kept the current workspace.</source>
+        <translation>Se conservó el espacio de trabajo actual.</translation>
+    </message>
+    <message>
+        <source>Frames read: %1</source>
+        <translation>Tramas leídas: %1</translation>
+    </message>
+    <message>
+        <source>Canceling import…</source>
+        <translation>Cancelando importación…</translation>
+    </message>
+    <message>
+        <source>Clear Recent Files</source>
+        <translation>Borrar archivos recientes</translation>
+    </message>
+    <message>
+        <source>Enter a field name before the equals sign.</source>
+        <translation>Introduce el nombre de un campo antes del signo igual.</translation>
+    </message>
+    <message>
+        <source>Enter hexadecimal byte pairs such as 48 65 6c.</source>
+        <translation>Introduce pares de dígitos hexadecimales, como 48 65 6c.</translation>
+    </message>
+    <message>
+        <source>Filter could not be applied. %1</source>
+        <translation>No se pudo aplicar el filtro. %1</translation>
+    </message>
+    <message>
+        <source>Active filter (%1) — %2</source>
+        <translation>Filtro activo (%1) — %2</translation>
+    </message>
         <message>
             <source>Clear</source>
             <translation>Borrar</translation>

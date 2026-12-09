@@ -1,7 +1,7 @@
 """Bounded PCAP/PCAPNG I/O. Live capture streams the same format from dumpcap."""
 
 import struct
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -38,7 +38,7 @@ def exact(stream: IO[bytes], size: int) -> bytes:
     return data
 
 
-def read_capture(path: Path) -> Iterator[Frame]:
+def read_capture(path: Path) -> Generator[Frame, None, None]:
     with path.open("rb") as stream:
         yield from read_stream(stream)
 

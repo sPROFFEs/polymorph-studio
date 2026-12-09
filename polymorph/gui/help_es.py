@@ -185,6 +185,29 @@ PROTOCOLS = {
     ),
 }
 
+GUIDES = {
+    "opening-captures": (
+        "Abrir capturas y sesiones",
+        "Usa Archivo → Abrir captura para archivos PCAP y PCAPNG o Archivo → Abrir sesión "
+        "para proyectos de Polymorph. Puedes abrirlos sin conexión. Mientras se lee un archivo, "
+        "Cancelar importación conserva el espacio de trabajo actual. Si lo editas durante "
+        "la importación, Polymorph vuelve a pedir confirmación antes de sustituirlo. El menú "
+        "Archivo → Abrir recientes guarda las rutas de los archivos abiertos y las sesiones "
+        "guardadas en este equipo. Usa Borrar archivos recientes para eliminar esas rutas.",
+    ),
+    "finding-packets": (
+        "Buscar y filtrar paquetes",
+        "Usa Búsqueda de texto para direcciones, resúmenes, comentarios y texto de los paquetes. "
+        "Usa Búsqueda hexadecimal para pares de dígitos como 48 65 6c. Búsqueda por campo "
+        "comprueba si existe udp.dstport o busca un valor con udp.dstport=53. El filtro de "
+        "visualización de TShark admite expresiones como udp.dstport == 53. Aplicar valida "
+        "la expresión y actualiza la lista. Limpiar elimina la búsqueda. Vuelve a aplicar "
+        "el filtro durante una captura para incluir los paquetes que hayan llegado desde "
+        "la última aplicación. Para limitar qué paquetes se registran, configura BPF "
+        "por separado en Captura → Interfaces.",
+    ),
+}
+
 GLOSSARY = {
     "provisioning-audit": (
         "Auditoría de configuración de red",

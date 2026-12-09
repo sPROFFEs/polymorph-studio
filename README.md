@@ -14,7 +14,7 @@ The Byte Interpreter shows signed and unsigned integers in both byte orders alon
 
 ## What you can do
 
-- Open PCAP and PCAPNG without elevated privileges. Inspect an immutable frame and its byte ranges, including Ethernet, VLAN, ARP, Linux cooked, loopback and raw IP layouts plus common IPv4/IPv6 transport headers.
+- Open PCAP and PCAPNG without elevated privileges. Cancel an import and keep the current workspace, or reopen a capture or session from **File → Open Recent**. Inspect immutable frames with physical offsets for Ethernet, VLAN, ARP, Linux cooked, loopback and raw IP layouts plus common IPv4/IPv6 transport headers.
 - Inspect imported packet comments, capture interface provenance, drop counts and recorded FCS information. Search packet comments alongside workspace notes. PCAPNG export and SQLite sessions retain supported provenance.
 - Search captured bytes by text, hex or field. With TShark, apply Wireshark display expressions, complete field names inside an expression and request either frame-level dissection or a two-pass dissection using the capture context. During passive capture, filters use a snapshot and can be reapplied while capture continues. Configure and validate per-interface BPF separately with dumpcap.
 - Audit traffic in line from a deliberately configured HTTP/1.1 client or HTTPS client using a local certificate you supply. Polymorph supports verified TLS to the fixed local service. It verifies complete cleartext directions and links HTTP header and body evidence to the corresponding TCP frames. [Local HTTP audit guide](docs/http-audit.md)
@@ -53,11 +53,13 @@ See the [Wireshark downloads](https://www.wireshark.org/download.html), [Wiresha
 ## Quick start
 
 1. Use **File → Open Capture** and choose a PCAP or PCAPNG. Select a frame, then a field in **Packet Inspector**. The editor highlights the corresponding bytes.
-2. Use **Hex search** or **Field search** to narrow the list. For full Wireshark expressions select **TShark display filter**. **Capture → Interfaces** configures a BPF filter for future passive capture. Use **Validate BPF** to check the expression against the link type of each selected interface.
+2. Use **Hex search** or **Field search** to narrow the list. For full Wireshark expressions select **TShark display filter**. Search errors appear below the filter bar, alongside the currently active filter. Focus the search box and press **F1** for examples. **Capture → Interfaces** configures a BPF filter for future passive capture. Use **Validate BPF** to check the expression against the link type of each selected interface.
 3. For an edit, type into a byte cell or press **F2**. Use **Replace…** for a range, or open **Window → Packet Editor** for typed fields. **Window → Byte Interpreter** shows integers in both byte orders and text representations. Use **Analyze → Compare Original and Working Copy** and **Analyze → Validate Structure and Checksums** to review the result.
 4. Choose **Analyze → Generate Protocol Template** to begin a field definition. Edit a layer or field with a double-click in **Protocol Builder**. Select capture rows and use **Test samples**. In the results, choose a frame and double-click a field or byte region to show its bytes. For rule simulation open **Window → Rule Builder**. Double-click a rule, group or condition to edit it, then use **Simulate capture** to see matches.
 5. Use **Analyze → Endpoints and Conversations** to compute statistics for the workspace. In **Timeline**, switch between frames and wire bytes and select an interval to filter its packets. In **Conversations**, choose a TCP direction and use **Show source frame** to highlight the selected contribution.
 6. Save a project through **File → Save Session**. **Export Capture** writes original frames. **Export Working Copies** writes edited bytes for frames with changes. Press **F1** for offline help.
+
+**File → Open Recent** remembers up to ten successful opens and session saves in local preferences. Use **Clear Recent Files** to remove those paths. **Cancel import** is available while an offline file is being read.
 
 The core also provides commands without a GUI installation:
 

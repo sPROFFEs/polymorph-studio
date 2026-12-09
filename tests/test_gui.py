@@ -20,6 +20,54 @@ def drain(app, condition, limit=5):
     app.processEvents()
 
 
+def test_filter_feedback_keeps_the_applied_results_and_opens_context_help(
+    tmp_path, capture, monkeypatch
+):
+    app = QApplication.instance() or QApplication([])
+    window = Window(QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
+    window.show()
+    try:
+        assert window.open_path(capture)
+        drain(app, lambda: window.selected_frame is not None)
+        window.filter_entry.setEditText("engineering")
+        window.apply_filter()
+        drain(app, lambda: "filter" not in window.pending_jobs)
+        assert window.proxy.matches == {2} and window.filter_feedback.isHidden()
+
+        window.filter_type.setCurrentIndex(1)
+        window.filter_entry.setEditText("GG")
+        window.apply_filter()
+        assert window.proxy.matches == {2}
+        assert "Enter hexadecimal byte pairs" in window.filter_feedback.text()
+        assert "Active filter (Text search) — engineering" in window.filter_feedback.text()
+
+        def invalid_display_filter(*_):
+            raise ValueError("Invalid TShark expression")
+
+        monkeypatch.setattr("polymorph.gui.window.display_matches", invalid_display_filter)
+        window.tshark = True
+        window.filter_type.model().item(3).setEnabled(True)
+        window.filter_type.setCurrentIndex(3)
+        window.filter_entry.setEditText("invalid")
+        window.apply_filter()
+        drain(app, lambda: "filter" not in window.pending_jobs)
+        assert "Invalid TShark expression" in window.filter_feedback.text()
+        assert window.proxy.matches == {2}
+
+        window.filter_entry.lineEdit().setFocus()
+        window.context_help()
+        assert "Find and filter packets" in window.help_center.browser.toPlainText()
+        window.help_center.search.setText("zzzz-no-topic")
+        assert "No help topics match" in window.help_center.browser.toPlainText()
+        window.help_center.search.setText("BPF udp.dstport")
+        assert "Find and filter packets" in window.help_center.browser.toPlainText()
+        window.help_center.close()
+        window.clear_filter()
+        assert window.proxy.rowCount() == 4 and window.filter_feedback.isHidden()
+    finally:
+        assert window.close()
+
+
 def test_desktop_capture_selection_and_session(tmp_path, capture):
     app = QApplication.instance() or QApplication([])
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
